@@ -33,6 +33,14 @@ class SqliteVecQueueDatabase(SqliteQueueDatabase):
         return conn
 
     def _load_vec_extension(self, conn: sqlite3.Connection) -> None:
+        # FreeBSD's system python may be built without extension loading support
+        if not hasattr(conn, "enable_load_extension"):
+            logger.warning(
+                "sqlite3 does not support load_extension; disabling sqlite-vec"
+            )
+            self.load_vec_extension = False
+            return
+
         conn.enable_load_extension(True)
 
         try:
