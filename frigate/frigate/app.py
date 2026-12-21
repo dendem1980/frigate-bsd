@@ -193,7 +193,7 @@ class FrigateApp:
 
         # Run migrations
         del logging.getLogger("peewee_migrate").handlers[:]
-        router = Router(migrate_db)
+        router = Router(migrate_db, migrate_dir=f"{CONFIG_DIR}/migrations")
 
         if len(router.diff) > 0:
             logger.info("Making backup of DB before migrations...")

@@ -9,7 +9,7 @@ import subprocess as sp
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path as FilePath
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import unquote
 
 import cv2
@@ -310,7 +310,7 @@ async def get_snapshot_from_recording(
     request: Request,
     camera_name: str,
     frame_time: float,
-    format: str = Path(enum=["png", "jpg"]),
+    format: Literal["png", "jpg"] = Path(),
     height: int = None,
 ):
     if camera_name not in request.app.frigate_config.cameras:
@@ -902,7 +902,7 @@ async def event_thumbnail(
     max_cache_age: int = Query(
         2592000, description="Max cache age in seconds. Default 30 days in seconds."
     ),
-    format: str = Query(default="ios", enum=["ios", "android"]),
+    format: Literal["ios", "android"] = Query(default="ios"),
 ):
     thumbnail_bytes = None
     event_complete = False
@@ -1686,7 +1686,7 @@ async def preview_mp4(
 async def review_preview(
     request: Request,
     event_id: str,
-    format: str = Query(default="gif", enum=["gif", "mp4"]),
+    format: Literal["gif", "mp4"] = Query(default="gif"),
 ):
     try:
         review: ReviewSegment = ReviewSegment.get(ReviewSegment.id == event_id)

@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from functools import reduce
 from io import StringIO
 from pathlib import Path as FilePath
-from typing import Any
+from typing import Any, Literal
 
 import aiofiles
 import ruamel.yaml
@@ -1123,7 +1123,7 @@ def nvinfo():
     dependencies=[Depends(require_role(["admin"]))],
 )
 async def logs(
-    service: str = Path(enum=["frigate", "nginx", "go2rtc"]),
+    service: Literal["frigate", "nginx", "go2rtc"] = Path(),
     download: str | None = None,
     stream: bool | None = False,
     start: int | None = 0,
