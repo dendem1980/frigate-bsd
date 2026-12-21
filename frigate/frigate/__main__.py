@@ -129,8 +129,11 @@ if __name__ == "__main__":
             "peewee",
             "zmq",
             "ruamel.yaml",
-            # Frigate core modules
-            "frigate.camera.maintainer",
+            # FreeBSD/libomp fix: do NOT preload frigate.camera.maintainer (or
+            # any OpenMP-using import) here. Importing it initializes OpenMP
+            # affinity inside the forkserver; workers forked afterwards inherit
+            # a dirty libomp state and the ncnn detector aborts with
+            # "OMP: Error #13 ... kmp_affinity.cpp(4440)". Keep such imports out.
         ]
     )
     mp.set_start_method("forkserver", force=True)
