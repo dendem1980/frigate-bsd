@@ -1634,12 +1634,22 @@ def get_fs_type(path: str) -> str:
 def calculate_shm_requirements(config) -> dict:
     try:
         storage_stats = shutil.disk_usage("/dev/shm")
+        total_mb = round(storage_stats.total / pow(2, 20), 1)
+        used_mb = round(storage_stats.used / pow(2, 20), 1)
+        free_mb = round(storage_stats.free / pow(2, 20), 1)
+        mount_type = get_fs_type("/dev/shm")
     except (FileNotFoundError, OSError):
-        return {}
-
-    total_mb = round(storage_stats.total / pow(2, 20), 1)
-    used_mb = round(storage_stats.used / pow(2, 20), 1)
-    free_mb = round(storage_stats.free / pow(2, 20), 1)
+        # FreeBSD: /dev/shm does not exist. POSIX shared memory (shm_open)
+        # is kernel-managed and RAM-backed there, so size the frame buffers
+        # from system memory instead of bailing out.
+        try:
+            vm = psutil.virtual_memory()
+        except Exception:
+            return {}
+        total_mb = round(vm.total / pow(2, 20), 1)
+        used_mb = round(vm.used / pow(2, 20), 1)
+        free_mb = round(vm.available / pow(2, 20), 1)
+        mount_type = "ram"
 
     # required for log files + nginx cache
     min_req_shm = 40 + 10
@@ -1675,7 +1685,7 @@ def calculate_shm_requirements(config) -> dict:
         "total": total_mb,
         "used": used_mb,
         "free": free_mb,
-        "mount_type": get_fs_type("/dev/shm"),
+        "mount_type": mount_type,
         "available": round(available_shm, 1),
         "camera_frame_size": cam_total_frame_size,
         "shm_frame_count": shm_frame_count,
