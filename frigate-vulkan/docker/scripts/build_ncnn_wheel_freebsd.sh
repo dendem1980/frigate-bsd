@@ -13,7 +13,8 @@ fi
 NCNN_TAG="$1"
 export CC="${CC:-cc}"
 export CXX="${CXX:-c++}"
-export CMAKE_ARGS="-DNCNN_VULKAN=ON -DNCNN_BUILD_EXAMPLES=OFF -DNCNN_BUILD_TOOLS=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
+# ncnn setup.py hardcodes NCNN_VULKAN=ON and appends EXTRA_CMAKE_ARGS (not CMAKE_ARGS).
+export EXTRA_CMAKE_ARGS="-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
 
 rm -rf /tmp/src /tmp/wheels
 mkdir -p /tmp/src /tmp/wheels
