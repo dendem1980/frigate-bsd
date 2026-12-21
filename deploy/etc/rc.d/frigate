@@ -1,0 +1,23 @@
+#!/bin/sh
+. /etc/rc.subr
+
+name=frigate
+rcvar=frigate_enable
+
+command=/usr/sbin/daemon
+procname=/usr/local/frigate-venv/bin/python3
+pidfile=/var/run/frigate.pid
+command_args="-p /var/run/frigate.pid -m 3 /usr/local/sbin/frigate_run"
+
+start_precmd=frigate_precmd
+
+frigate_precmd() {
+    export PYTHONPATH=/root/frigate-bsd/frigate
+    export HOME=/config
+    export LD_LIBRARY_PATH=/usr/local/lib
+    export NCNN_FORCE_CPU=1
+    export OMP_NUM_THREADS=1
+}
+
+load_rc_config $name
+run_rc_command "$1"

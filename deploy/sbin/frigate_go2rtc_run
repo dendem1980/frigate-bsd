@@ -1,0 +1,7 @@
+#!/bin/sh
+export PYTHONPATH=/root/frigate-bsd/frigate
+export CONFIG_FILE=/config/config.yaml
+if ! /usr/local/frigate-venv/bin/python3 /usr/local/sbin/frigate_go2rtc_config >>/var/log/frigate/go2rtc/current 2>&1; then
+  echo "go2rtc config generation FAILED - keeping existing /etc/frigate/go2rtc.yaml" >>/var/log/frigate/go2rtc/current
+fi
+exec /usr/local/bin/go2rtc -c /etc/frigate/go2rtc.yaml >>/var/log/frigate/go2rtc/current 2>&1 </dev/null

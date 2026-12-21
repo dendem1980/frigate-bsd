@@ -1,0 +1,62 @@
+mqtt:
+  enabled: false
+
+auth:
+  enabled: false
+
+audio_transcription:
+  enabled: false
+
+detectors:
+  ncnn:
+    type: ncnn
+
+model:
+  path: /usr/local/share/frigate/models/yolov9t-640.ncnn.param
+  model_type: yolo-generic
+  width: 640
+  height: 640
+  input_tensor: nchw
+  input_dtype: float
+  input_pixel_format: rgb
+  labelmap_path: /usr/local/share/frigate/models/labelmap.txt
+
+ffmpeg:
+  path: /usr/local
+
+cameras:
+  doroga:
+    enabled: true
+    ffmpeg:
+      path: /usr/local
+      inputs:
+        - path: rtsp://127.0.0.1:8554/doroga_1
+          input_args: preset-rtsp-restream
+          roles:
+            - record
+        - path: rtsp://127.0.0.1:8554/doroga_2
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+    detect:
+      width: 704
+      height: 576
+    live:
+      streams:
+        Stream 1: doroga_1
+        Stream 2: doroga_2
+
+version: 0.18-0
+
+go2rtc:
+  api:
+    listen: ":1984"
+  rtsp:
+    listen: ":8554"
+  webrtc:
+    listen: ":8555"
+  streams:
+    doroga_1:
+      - rtsp://192.168.0.113:554/stream1
+    doroga_2:
+      - rtsp://192.168.0.113:554/stream2
