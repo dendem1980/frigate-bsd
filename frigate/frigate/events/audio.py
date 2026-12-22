@@ -2,6 +2,7 @@
 
 import datetime
 import logging
+import os
 import subprocess
 import threading
 import time
@@ -48,6 +49,44 @@ except ModuleNotFoundError:
 
 
 logger = logging.getLogger(__name__)
+
+
+def _audio_path(container_path: str, native_name: str) -> str:
+    """Resolve an audio asset path: the container path when present,
+    otherwise the native models dir (FreeBSD install)."""
+    if os.path.exists(container_path):
+        return container_path
+    native = os.path.join(
+        os.environ.get("FRIGATE_MODELS_DIR", "/usr/local/share/frigate/models"),
+        native_name,
+    )
+    return native if os.path.exists(native) else container_path
+
+
+def _top20_detections(res: np.ndarray) -> np.ndarray:
+    """Select the top-20 non-zero class detections from YAMNet scores."""
+    detections = np.zeros((20, 6), np.float32)
+    non_zero_indices = res > 0
+    class_ids = np.argpartition(-res, 20)[:20]
+    class_ids = class_ids[np.argsort(-res[class_ids])]
+    class_ids = class_ids[non_zero_indices[class_ids]]
+    scores = res[class_ids]
+    boxes = np.full((scores.shape[0], 4), -1, np.float32)
+    count = len(scores)
+
+    for i in range(count):
+        if scores[i] < AUDIO_MIN_CONFIDENCE or i == 20:
+            break
+        detections[i] = [
+            class_ids[i],
+            float(scores[i]),
+            boxes[i][0],
+            boxes[i][1],
+            boxes[i][2],
+            boxes[i][3],
+        ]
+
+    return detections
 
 
 def get_ffmpeg_command(ffmpeg: CameraFfmpegConfig) -> list[str]:
@@ -210,7 +249,9 @@ class AudioEventMaintainer(threading.Thread):
         # per-camera stop signal so a single maintainer can be torn down at
         # runtime (e.g. on camera removal) without stopping the whole process
         self.camera_stop_event = threading.Event()
-        self.detector = AudioTfl(stop_event, self.camera_config.audio.num_threads)
+        self.detector = create_audio_detector(
+            stop_event, self.camera_config.audio.num_threads
+        )
         self.shape = (int(round(AUDIO_DURATION * AUDIO_SAMPLE_RATE)),)
         self.chunk_size = int(round(AUDIO_DURATION * AUDIO_SAMPLE_RATE * 2))
         self.logger = logging.getLogger(f"audio.{self.camera_config.name}")
@@ -454,11 +495,13 @@ class AudioTfl:
     def __init__(self, stop_event: threading.Event, num_threads: int = 2) -> None:
         self.stop_event = stop_event
         self.num_threads = num_threads
-        self.labels = load_labels("/audio-labelmap.txt", prefill=521)
+        self.labels = load_labels(
+            _audio_path("/audio-labelmap.txt", "audio-labelmap.txt"), prefill=521
+        )
         # Suppress TFLite delegate creation messages that bypass Python logging
         with suppress_stderr_during("tflite_interpreter_init"):
             self.interpreter = Interpreter(
-                model_path="/cpu_audio_model.tflite",
+                model_path=_audio_path("/cpu_audio_model.tflite", "cpu_audio_model.tflite"),
                 num_threads=self.num_threads,
             )
             self.interpreter.allocate_tensors()
@@ -469,30 +512,8 @@ class AudioTfl:
     def _detect_raw(self, tensor_input: np.ndarray) -> np.ndarray:
         self.interpreter.set_tensor(self.tensor_input_details[0]["index"], tensor_input)
         self.interpreter.invoke()
-        detections = np.zeros((20, 6), np.float32)
-
         res = self.interpreter.get_tensor(self.tensor_output_details[0]["index"])[0]
-        non_zero_indices = res > 0
-        class_ids = np.argpartition(-res, 20)[:20]
-        class_ids = class_ids[np.argsort(-res[class_ids])]
-        class_ids = class_ids[non_zero_indices[class_ids]]
-        scores = res[class_ids]
-        boxes = np.full((scores.shape[0], 4), -1, np.float32)
-        count = len(scores)
-
-        for i in range(count):
-            if scores[i] < AUDIO_MIN_CONFIDENCE or i == 20:
-                break
-            detections[i] = [
-                class_ids[i],
-                float(scores[i]),
-                boxes[i][0],
-                boxes[i][1],
-                boxes[i][2],
-                boxes[i][3],
-            ]
-
-        return detections
+        return _top20_detections(res)
 
     def detect(
         self, tensor_input: np.ndarray, threshold: float = AUDIO_MIN_CONFIDENCE
@@ -511,3 +532,58 @@ class AudioTfl:
                 (self.labels[int(d[0])], float(d[1]), (d[2], d[3], d[4], d[5]))
             )
         return detections
+
+
+class AudioOnnx(AudioTfl):
+    """ONNX Runtime audio backend (FreeBSD native port).
+
+    Mirrors AudioTfl's interface so the rest of the audio pipeline is
+    unchanged. Selected by create_audio_detector() when a YAMNet .onnx
+    model is available; TFLite remains the backend where tflite_runtime
+    is installed (container / upstream).
+    """
+
+    def __init__(
+        self,
+        stop_event: threading.Event,
+        num_threads: int = 2,
+        model_path: str | None = None,
+        labels_path: str | None = None,
+    ) -> None:
+        import onnxruntime as ort
+
+        self.stop_event = stop_event
+        self.num_threads = num_threads
+        self.labels = load_labels(
+            labels_path or _audio_path("/audio-labelmap.txt", "audio-labelmap.txt"),
+            prefill=521,
+        )
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = num_threads
+        self.session = ort.InferenceSession(
+            model_path or _audio_path("/cpu_audio_model.onnx", "yamnet.onnx"),
+            opts,
+            providers=["CPUExecutionProvider"],
+        )
+        self.input_name = self.session.get_inputs()[0].name
+
+    def _detect_raw(self, tensor_input: np.ndarray) -> np.ndarray:
+        # YAMNet expects a flat 16 kHz waveform (AUDIO_DURATION seconds)
+        res = self.session.run(
+            None, {self.input_name: np.asarray(tensor_input, np.float32).reshape(-1)}
+        )[0][0]
+        return _top20_detections(res)
+
+
+def create_audio_detector(
+    stop_event: threading.Event, num_threads: int = 2
+) -> AudioTfl:
+    """Pick the audio backend: ONNX Runtime when a .onnx model is present
+    (FreeBSD native install), otherwise TFLite (container / upstream)."""
+    onnx_model = _audio_path("/cpu_audio_model.onnx", "yamnet.onnx")
+    if onnx_model.endswith(".onnx") and os.path.exists(onnx_model):
+        try:
+            return AudioOnnx(stop_event, num_threads, onnx_model)
+        except Exception as e:
+            logger.warning(f"ONNX audio backend unavailable ({e}); using TFLite")
+    return AudioTfl(stop_event, num_threads)

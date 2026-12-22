@@ -38,9 +38,12 @@ cameras:
           input_args: preset-rtsp-restream
           roles:
             - detect
+            - audio
     detect:
       width: 704
       height: 576
+    audio:
+      enabled: true
     live:
       streams:
         Stream 1: doroga_1

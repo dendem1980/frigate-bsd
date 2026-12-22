@@ -1399,7 +1399,15 @@ def get_sub_labels(
 
 @router.get("/audio_labels", dependencies=[Depends(allow_any_authenticated())])
 def get_audio_labels():
-    labels = load_labels("/audio-labelmap.txt", prefill=521)
+    labels_path = "/audio-labelmap.txt"
+    if not os.path.exists(labels_path):
+        native_labels = os.path.join(
+            os.environ.get("FRIGATE_MODELS_DIR", "/usr/local/share/frigate/models"),
+            "audio-labelmap.txt",
+        )
+        if os.path.exists(native_labels):
+            labels_path = native_labels
+    labels = load_labels(labels_path, prefill=521)
     return JSONResponse(content=labels)
 
 
