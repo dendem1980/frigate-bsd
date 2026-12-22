@@ -66,3 +66,14 @@ go2rtc:
       - rtsp://192.168.0.113:554/stream1
     doroga_2:
       - rtsp://192.168.0.113:554/stream2
+
+lpr:
+  enabled: true
+
+record:
+  enabled: true
+  motion:
+    days: 3
+  detections:
+    pre_capture: 5
+    post_capture: 10
