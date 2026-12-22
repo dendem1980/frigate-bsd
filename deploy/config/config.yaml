@@ -9,11 +9,12 @@ audio_transcription:
   live_enabled: true
 
 detectors:
-  ncnn:
-    type: ncnn
+  openvino:
+    type: openvino
+    device: CPU
 
 model:
-  path: /usr/local/share/frigate/models/yolov9t-640.ncnn.param
+  path: /usr/local/share/frigate/models/yolov9t-640-ov.onnx
   model_type: yolo-generic
   width: 640
   height: 640
@@ -41,6 +42,7 @@ cameras:
             - detect
             - audio
     detect:
+      enabled: true
       width: 704
       height: 576
     audio:
