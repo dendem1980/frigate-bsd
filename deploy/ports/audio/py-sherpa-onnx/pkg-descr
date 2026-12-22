@@ -1,0 +1,10 @@
+sherpa-onnx is an offline speech recognition toolkit supporting
+transducer/zipformer, paraformer, whisper, fire-red-asr and more models,
+plus text-to-speech and keyword spotting, all via ONNX Runtime.
+
+This port provides the Python bindings (sherpa_onnx) built natively
+against the system ONNX Runtime from misc/py-onnxruntime. The wheel-style
+layout bundles the native sherpa-onnx libraries inside the package;
+libonnxruntime is bundled as a single stripped library with symlinks.
+
+Used by Frigate for live streaming audio transcription.
