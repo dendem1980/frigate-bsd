@@ -5,7 +5,8 @@ auth:
   enabled: false
 
 audio_transcription:
-  enabled: false
+  enabled: true
+  live_enabled: true
 
 detectors:
   ncnn:
