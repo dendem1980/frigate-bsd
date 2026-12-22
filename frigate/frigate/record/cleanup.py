@@ -9,7 +9,12 @@ from multiprocessing.synchronize import Event as MpEvent
 from pathlib import Path
 from typing import Any
 
-from playhouse.sqlite_ext import SqliteExtDatabase
+try:
+    # peewee < 4
+    from playhouse.sqlite_ext import SqliteExtDatabase
+except ImportError:
+    # peewee >= 4: SqliteExtDatabase was merged into SqliteDatabase
+    from playhouse.sqlite_ext import SqliteDatabase as SqliteExtDatabase
 
 from frigate.config import CameraConfig, FrigateConfig, RetainModeEnum
 from frigate.const import CACHE_DIR, CLIPS_DIR, MAX_WAL_SIZE, RECORD_DIR

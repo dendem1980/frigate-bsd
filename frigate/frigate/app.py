@@ -13,7 +13,12 @@ from pathlib import Path
 import psutil
 import uvicorn
 from peewee_migrate import Router
-from playhouse.sqlite_ext import SqliteExtDatabase
+try:
+    # peewee < 4
+    from playhouse.sqlite_ext import SqliteExtDatabase
+except ImportError:
+    # peewee >= 4: SqliteExtDatabase was merged into SqliteDatabase
+    from playhouse.sqlite_ext import SqliteDatabase as SqliteExtDatabase
 
 from frigate.api.auth import hash_password
 from frigate.api.fastapi_app import create_fastapi_app
