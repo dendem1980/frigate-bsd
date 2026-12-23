@@ -63,6 +63,26 @@ def _audio_path(container_path: str, native_name: str) -> str:
     return native if os.path.exists(native) else container_path
 
 
+def _tflite_audio_backend_available() -> bool:
+    """Return True only when a TFLite model and a real interpreter exist."""
+    model_path = _audio_path("/cpu_audio_model.tflite", "cpu_audio_model.tflite")
+    if not os.path.exists(model_path):
+        return False
+    # The FreeBSD build ships a no-op tflite_runtime stub; importing it succeeds
+    # but the Interpreter lacks the real TFLite methods.
+    return all(
+        hasattr(Interpreter, attr)
+        for attr in (
+            "allocate_tensors",
+            "get_input_details",
+            "get_output_details",
+            "set_tensor",
+            "invoke",
+            "get_tensor",
+        )
+    )
+
+
 def _top20_detections(res: np.ndarray) -> np.ndarray:
     """Select the top-20 non-zero class detections from YAMNet scores."""
     detections = np.zeros((20, 6), np.float32)
@@ -579,11 +599,35 @@ def create_audio_detector(
     stop_event: threading.Event, num_threads: int = 2
 ) -> AudioTfl:
     """Pick the audio backend: ONNX Runtime when a .onnx model is present
-    (FreeBSD native install), otherwise TFLite (container / upstream)."""
+    (FreeBSD native install), otherwise TFLite (container / upstream).
+
+    A failed ONNX backend is only allowed to fall back to TFLite when a real
+    TFLite model and interpreter are available; otherwise the original error
+    is reported instead of being masked by the no-op FreeBSD TFLite stub.
+    """
     onnx_model = _audio_path("/cpu_audio_model.onnx", "yamnet.onnx")
+    tflite_model = _audio_path("/cpu_audio_model.tflite", "cpu_audio_model.tflite")
+    tflite_available = _tflite_audio_backend_available()
+
     if onnx_model.endswith(".onnx") and os.path.exists(onnx_model):
         try:
             return AudioOnnx(stop_event, num_threads, onnx_model)
-        except Exception as e:
-            logger.warning(f"ONNX audio backend unavailable ({e}); using TFLite")
+        except Exception as exc:
+            if not tflite_available:
+                raise RuntimeError(
+                    f"ONNX audio backend failed to initialize from {onnx_model}: {exc}"
+                ) from exc
+            logger.warning(
+                "ONNX audio backend failed to initialize from %s (%s); "
+                "falling back to TFLite",
+                onnx_model,
+                exc,
+            )
+
+    if not tflite_available:
+        raise RuntimeError(
+            "No usable audio backend: expected a YAMNet ONNX model at "
+            f"{onnx_model} with onnxruntime, or a TFLite model at {tflite_model} "
+            "with a real tflite_runtime interpreter"
+        )
     return AudioTfl(stop_event, num_threads)

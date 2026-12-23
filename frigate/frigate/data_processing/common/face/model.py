@@ -39,16 +39,29 @@ class YuNetFacemark:
         )
 
     @staticmethod
-    def __fallback_landmarks(height: int, width: int) -> np.ndarray:
-        # assume a face fills the crop: eyes ~38% down, ~32%/68% across
-        lm = np.zeros((68, 2), dtype=np.float64)
-        eye_y = height * 0.38
-        lm[36:42] = (width * 0.32, eye_y)
-        lm[42:48] = (width * 0.68, eye_y)
-        return lm
+    def __iou(
+        a: tuple[float, float, float, float],
+        b: tuple[float, float, float, float],
+    ) -> float:
+        ax, ay, aw, ah = a
+        bx, by, bw, bh = b
+        x1 = max(ax, bx)
+        y1 = max(ay, by)
+        x2 = min(ax + aw, bx + bw)
+        y2 = min(ay + ah, by + bh)
+        intersection = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+        if intersection <= 0.0:
+            return 0.0
+        union = aw * ah + bw * bh - intersection
+        return intersection / union if union > 0.0 else 0.0
 
     def fit(self, image: np.ndarray, bboxes: np.ndarray):
-        """Mimics cv2.face.FacemarkLBF.fit: returns (retval, [ (N, 68, 2) ])."""
+        """Mimics cv2.face.FacemarkLBF.fit: returns (retval, [ (N, 68, 2) ]).
+
+        Each face box is matched to the detected YuNet face with the highest
+        IoU. If any requested face has no matching detection, returns (0, [])
+        instead of inventing landmarks.
+        """
         if image.ndim == 2:
             # YuNet expects 3-channel BGR; align_face passes grayscale
             image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
@@ -61,21 +74,48 @@ class YuNetFacemark:
         with self._lock:
             _, faces = self._detector.detect(padded)
 
-        landmarks = []
-        for _ in bboxes:
-            lm = self.__fallback_landmarks(height, width)
-            if faces is not None and len(faces):
+        detections: list[tuple[tuple[float, float, float, float], np.ndarray]] = []
+        if faces is not None:
+            for face in faces:
+                x = float(face[0]) - pad
+                y = float(face[1]) - pad
+                w = float(face[2])
+                h = float(face[3])
                 # YuNet landmark order: right eye, left eye, nose, mouth corners
-                face = faces[0]
                 p1 = (float(face[4]) - pad, float(face[5]) - pad)
                 p2 = (float(face[6]) - pad, float(face[7]) - pad)
                 eye_img_left, eye_img_right = (
                     (p1, p2) if p1[0] <= p2[0] else (p2, p1)
                 )
-                # iBUG 68-point order: 36-41 = subject's right eye, which
-                # appears on the LEFT of an unmirrored image
-                lm[36:42] = eye_img_left
-                lm[42:48] = eye_img_right
+                eyes = np.array([eye_img_left, eye_img_right])
+                detections.append(((x, y, w, h), eyes))
+
+        bboxes = np.asarray(bboxes, dtype=np.float64)
+        if bboxes.ndim == 1:
+            bboxes = bboxes.reshape(1, -1)
+        if bboxes.size == 0:
+            return 0, []
+
+        landmarks = []
+        for bbox in bboxes:
+            bbox_tuple = (
+                float(bbox[0]),
+                float(bbox[1]),
+                float(bbox[2]),
+                float(bbox[3]),
+            )
+            best = max(
+                detections,
+                key=lambda item: self.__iou(bbox_tuple, item[0]),
+                default=None,
+            )
+            if best is None or self.__iou(bbox_tuple, best[0]) <= 0.0:
+                return 0, []
+            lm = np.zeros((68, 2), dtype=np.float64)
+            # iBUG 68-point order: 36-41 = subject's right eye, which
+            # appears on the LEFT of an unmirrored image
+            lm[36:42] = best[1][0]
+            lm[42:48] = best[1][1]
             landmarks.append(lm)
 
         return 1, [np.stack(landmarks)]
@@ -126,7 +166,7 @@ class FaceRecognizer(ABC):
         image: np.ndarray,
         output_width: int,
         output_height: int,
-    ) -> np.ndarray:
+    ) -> np.ndarray | None:
         if not self.landmark_detector:
             raise ValueError("Landmark detector not initialized")
 
@@ -136,9 +176,12 @@ class FaceRecognizer(ABC):
         else:
             land_image = image
 
-        _, lands = self.landmark_detector.fit(
+        retval, lands = self.landmark_detector.fit(
             land_image, np.array([(0, 0, land_image.shape[1], land_image.shape[0])])
         )
+        if not retval or not lands or len(lands[0]) == 0:
+            logger.debug("Face alignment skipped: no landmarks detected")
+            return None
         landmarks: np.ndarray = lands[0][0]
 
         # get landmarks for eyes
@@ -163,6 +206,9 @@ class FaceRecognizer(ABC):
         # image to the ratio of distance between eyes in the
         # *desired* image
         dist = np.sqrt((dX**2) + (dY**2))
+        if dist <= 0:
+            logger.debug("Face alignment skipped: degenerate eye landmarks")
+            return None
         desiredDist = desiredRightEyeX - 0.35
         desiredDist *= output_width
         scale = desiredDist / dist
@@ -325,6 +371,9 @@ class FaceNetRecognizer(FaceRecognizer):
                         continue  # type: ignore[unreachable]
 
                     img = self.align_face(img, img.shape[1], img.shape[0])
+                    if img is None:
+                        logger.debug(f"Skipping {image}: no face landmarks detected")
+                        continue
                     emb = self.face_embedder([img])[0].squeeze()
                     face_embeddings_map[name].append(emb)
 
@@ -379,6 +428,8 @@ class FaceNetRecognizer(FaceRecognizer):
 
         # align face and run recognition
         img = self.align_face(face_image, face_image.shape[1], face_image.shape[0])
+        if img is None:
+            return None
         embedding = self.face_embedder([img])[0].squeeze()
 
         score: float = 0
@@ -436,6 +487,9 @@ class ArcFaceRecognizer(FaceRecognizer):
                         continue  # type: ignore[unreachable]
 
                     img = self.align_face(img, img.shape[1], img.shape[0])
+                    if img is None:
+                        logger.debug(f"Skipping {image}: no face landmarks detected")
+                        continue
                     emb = self.face_embedder([img])[0].squeeze()  # type: ignore[arg-type]
                     face_embeddings_map[name].append(emb)
 
@@ -490,6 +544,8 @@ class ArcFaceRecognizer(FaceRecognizer):
 
         # align face and run recognition
         img = self.align_face(face_image, face_image.shape[1], face_image.shape[0])
+        if img is None:
+            return None
         embedding = self.face_embedder([img])[0].squeeze()  # type: ignore[arg-type]
 
         score: float = 0
