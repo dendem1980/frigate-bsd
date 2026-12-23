@@ -52,10 +52,11 @@ UI: `http://192.168.0.40:8971`.
 | norfair, ws4py, titlecase, filterpy, rich, zeep, pywebpush, py-vapid, http-ece | pip (точные версии, чистый Python) |
 | onvif-zeep-async | локальный порт `deploy/ports/net/py-onvif-zeep-async` (fallback из `jail_deps_install.sh`) |
 | transformers | локальный порт `deploy/ports/misc/py-transformers` (отдельный репозиторий: https://github.com/dendem1980/transformers-freebsd) |
+| faster-whisper | локальный порт `deploy/ports/audio/py-faster-whisper` (compat-слой на openai-whisper; отдельный репозиторий: https://github.com/dendem1980/faster-whisper-freebsd) |
 | ncnn | системный пакет/сборка из `frigate-vulkan` (без wheel в venv) |
 | sherpa_onnx | системный порт/pkg `py312-sherpa-onnx` (без stub) |
 | onnxruntime, librosa, soundfile, starlette-context, regex, filelock, matplotlib, pygments, markdown-it-py, httpx, attrs, isodate, lxml, platformdirs, requests-toolbelt, requests-file, packaging, tqdm, huggingface-hub, tokenizers, safetensors, accelerate | pkg |
-| tflite_runtime, ai_edge_litert, faster_whisper | заглушки (ленивые импорты, не нужны для ncnn-пути) |
+| tflite_runtime, ai_edge_litert | заглушки (ленивые импорты, не нужны для ncnn-пути) |
 | tensorflow | не ставится (только ленивый импорт в обучении классификаторов) |
 | go2rtc | сборка из исходников в jail (`go build`, web UI встроен из `www/`) |
 | веб-UI | сборка из `web/` в jail (node22, `vite build --base=/`) |

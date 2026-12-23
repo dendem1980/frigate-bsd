@@ -1,0 +1,6 @@
+FreeBSD compatibility layer exposing the faster-whisper Python API
+(WhisperModel, BatchedInferencePipeline, download_model, decode_audio,
+format_timestamp) backed by openai-whisper (PyTorch).
+
+This exists because ctranslate2/faster-whisper is not available on FreeBSD;
+the adapter keeps the Frigate audio transcription code working on CPU.

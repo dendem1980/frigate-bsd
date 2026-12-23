@@ -1,0 +1,9 @@
+%%PYTHON_SITELIBDIR%%/faster_whisper-1.1.1.dist-info/METADATA
+%%PYTHON_SITELIBDIR%%/faster_whisper-1.1.1.dist-info/RECORD
+%%PYTHON_SITELIBDIR%%/faster_whisper-1.1.1.dist-info/WHEEL
+%%PYTHON_SITELIBDIR%%/faster_whisper-1.1.1.dist-info/top_level.txt
+%%PYTHON_SITELIBDIR%%/faster_whisper/__init__.py
+%%PYTHON_SITELIBDIR%%/faster_whisper/audio.py
+%%PYTHON_SITELIBDIR%%/faster_whisper/transcribe.py
+%%PYTHON_SITELIBDIR%%/faster_whisper/utils.py
+%%PYTHON_SITELIBDIR%%/faster_whisper/version.py
