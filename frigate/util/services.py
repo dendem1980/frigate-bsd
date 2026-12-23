@@ -104,7 +104,11 @@ def get_docker_memlimit_bytes() -> int:
 
 
 def get_cpu_stats() -> dict[str, dict]:
-    """Get cpu usages for each process id"""
+    """Get cpu usages for each process id.
+
+    Linux builds read /proc directly; FreeBSD has no usable /proc here, so use
+    psutil for both per-process CPU and memory instead.
+    """
     usages = {}
     docker_memlimit = get_docker_memlimit_bytes() / 1024
     total_mem = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1024
@@ -122,44 +126,30 @@ def get_cpu_stats() -> dict[str, dict]:
     for process in psutil.process_iter(["pid", "name", "cpu_percent", "cmdline"]):
         pid = str(process.info["pid"])
         try:
-            cpu_percent = process.info["cpu_percent"]
-            cmdline = " ".join(process.info["cmdline"]).rstrip()
+            cpu_percent = process.info.get("cpu_percent") or 0.0
+            cmdline = " ".join(process.info.get("cmdline") or []).rstrip()
 
             if not any(keyword in cmdline for keyword in keywords):
                 continue
 
-            with open(f"/proc/{pid}/stat") as f:
-                stats = f.readline().split()
-            utime = int(stats[13])
-            stime = int(stats[14])
-            start_time = int(stats[21])
+            try:
+                times = process.cpu_times()
+                elapsed = max(time.time() - process.create_time(), 1.0)
+                cpu_average_usage = (
+                    (times.user + times.system) / elapsed * 100
+                )
+            except Exception:
+                cpu_average_usage = 0.0
 
-            with open("/proc/uptime") as f:
-                system_uptime_sec = int(float(f.read().split()[0]))
-
-            clk_tck = os.sysconf(os.sysconf_names["SC_CLK_TCK"])
-
-            process_utime_sec = utime // clk_tck
-            process_stime_sec = stime // clk_tck
-            process_start_time_sec = start_time // clk_tck
-
-            process_elapsed_sec = system_uptime_sec - process_start_time_sec
-            process_usage_sec = process_utime_sec + process_stime_sec
-            cpu_average_usage = process_usage_sec * 100 // process_elapsed_sec
-
-            with open(f"/proc/{pid}/statm") as f:
-                mem_stats = f.readline().split()
-            mem_res = int(mem_stats[1]) * os.sysconf("SC_PAGE_SIZE") / 1024
-
-            if docker_memlimit > 0:
-                mem_pct = round((mem_res / docker_memlimit) * 100, 1)
-            else:
-                mem_pct = round((mem_res / total_mem) * 100, 1)
+            try:
+                mem_pct = process.memory_percent()
+            except Exception:
+                mem_pct = 0.0
 
             usages[pid] = {
                 "cpu": str(cpu_percent),
                 "cpu_average": str(round(cpu_average_usage, 2)),
-                "mem": f"{mem_pct}",
+                "mem": f"{round(mem_pct, 1)}",
                 "cmdline": clean_camera_user_pass(cmdline),
             }
         except Exception:
