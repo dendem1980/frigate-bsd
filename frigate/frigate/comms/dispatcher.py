@@ -149,7 +149,10 @@ class Dispatcher:
             restart_frigate()
 
         def handle_insert_many_recordings() -> None:
-            Recordings.insert_many(payload).execute()
+            # on_conflict_ignore: a duplicate recordings.path (e.g. after a
+            # restart re-processing the same segment) must not kill the
+            # dispatcher thread - that stalls the whole recording pipeline
+            Recordings.insert_many(payload).on_conflict_ignore().execute()
 
         def handle_request_region_grid() -> Any:
             camera = payload

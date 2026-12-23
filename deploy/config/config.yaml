@@ -77,3 +77,7 @@ record:
   detections:
     pre_capture: 5
     post_capture: 10
+
+face_recognition:
+  enabled: true
+  model_size: large

@@ -10,8 +10,15 @@ pidfile=/var/run/frigate.pid
 command_args="-p /var/run/frigate.pid -m 3 /usr/local/sbin/frigate_run"
 
 start_precmd=frigate_precmd
+stop_precmd=frigate_precmd
 
 frigate_precmd() {
+    # segment-writer ffmpegs run in their own process groups and survive
+    # the daemon stop / PGID kills - clean up leftovers from previous runs
+    # so they don't flood /tmp/cache with unprocessable segments
+    pkill -f 'segment_format mp4.*strftime.*/tmp/cache/' 2>/dev/null || true
+    sleep 1
+    export TZ=Asia/Vladivostok
     export PYTHONPATH=/root/frigate-bsd/frigate
     export HOME=/config
     export LD_LIBRARY_PATH=/usr/local/lib
