@@ -69,4 +69,10 @@ if ! pkg info -e py312-sherpa-onnx >/dev/null 2>&1; then
     make -C "$REPO_DIR/deploy/ports/audio/py-sherpa-onnx" install
 fi
 
+# onvif-zeep-async is provided by the local port (not in the default repo).
+if ! pkg info -e py312-onvif-zeep-async >/dev/null 2>&1; then
+    log "py312-onvif-zeep-async missing; installing from deploy/ports/net/py-onvif-zeep-async"
+    make -C "$REPO_DIR/deploy/ports/net/py-onvif-zeep-async" install
+fi
+
 log "=== DONE $(date) ==="

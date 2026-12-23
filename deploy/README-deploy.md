@@ -67,9 +67,10 @@ UI: `http://192.168.0.40:8971`.
 | pydantic v2 | pkg `py312-pydantic2` 2.14.4 (компилированный `py312-pydantic-core` уже в системе) |
 | starlette-context | pkg `py312-starlette-context` 0.5.1 (совместим с API frigate; проверен импортом `frigate.api.fastapi_app`) |
 | regex, filelock, matplotlib, pygments, markdown-it-py, yarl, httpx, attrs, isodate, lxml, platformdirs, requests-toolbelt, requests-file, packaging | pkg (системные, чисто-питоновские транзитивные зависимости) |
-| norfair, ws4py, titlecase, onvif-zeep-async | pip (чистый Python) с точными версиями: norfair 2.3.0, ws4py 0.5.1, titlecase 2.4.1, onvif-zeep-async 4.0.4 |
+| norfair, ws4py, titlecase | pip (чистый Python) с точными версиями: norfair 2.3.0, ws4py 0.5.1, titlecase 2.4.1 |
 | filterpy, rich, zeep, pywebpush, py-vapid, http-ece | pip (чистый Python) с точными версиями: filterpy 1.4.5, rich 14.3.4, zeep 4.3.3, pywebpush 2.5.0, py-vapid 1.9.6, http-ece 1.2.3 |
 | sherpa_onnx | система `py312-sherpa-onnx` 2.0.4 (порт `deploy/ports/audio/py-sherpa-onnx`) |
+| onvif-zeep-async | порт `deploy/ports/net/py-onvif-zeep-async` (installs the `onvif` Python package) |
 | ncnn | система (Python-модуль ncnn собран из `frigate-vulkan`; не используется wheel) |
 | onnxruntime, librosa, soundfile | pkg (нативно, заглушки не нужны) |
 | transformers, tflite_runtime, ai_edge_litert, faster_whisper | заглушки только если реального пакета нет (sherpa_onnx-заглушки нет) |

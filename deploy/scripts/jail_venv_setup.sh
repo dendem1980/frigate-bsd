@@ -56,7 +56,6 @@ VP="$VENV/bin"
     'norfair==2.3.0' \
     'ws4py==0.5.1' \
     'titlecase==2.4.1' \
-    'onvif-zeep-async==4.0.4' \
     'filterpy==1.4.5' \
     'rich==14.3.4' \
     'zeep==4.3.3' \
