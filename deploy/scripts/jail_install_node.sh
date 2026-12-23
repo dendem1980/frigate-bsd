@@ -1,7 +1,14 @@
 #!/bin/sh
-set -x
+# Install Node.js 22 and npm from pkg inside the jail.
+set -eu
+
+export PATH="/usr/local/bin:/usr/local/sbin:$PATH"
+
 pkg install -y node22 npm-node22
-echo "exit=$?"
-ls /usr/local/bin/ | grep -E '^node|^npm|^npx'
-/usr/local/bin/node --version 2>&1 || true
-/usr/local/bin/npm --version 2>&1 || true
+
+command -v node >/dev/null
+command -v npm >/dev/null
+command -v npx >/dev/null
+node --version
+npm --version
+npx --version
