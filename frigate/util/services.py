@@ -135,9 +135,7 @@ def get_cpu_stats() -> dict[str, dict]:
             try:
                 times = process.cpu_times()
                 elapsed = max(time.time() - process.create_time(), 1.0)
-                cpu_average_usage = (
-                    (times.user + times.system) / elapsed * 100
-                )
+                cpu_average_usage = (times.user + times.system) / elapsed * 100
             except Exception:
                 cpu_average_usage = 0.0
 
@@ -1634,8 +1632,18 @@ def get_fs_type(path: str) -> str:
 def calculate_shm_requirements(config) -> dict:
     try:
         storage_stats = shutil.disk_usage("/dev/shm")
+        mount_type = get_fs_type("/dev/shm")
     except (FileNotFoundError, OSError):
-        return {}
+        storage_stats = None
+        mount_type = ""
+
+    if storage_stats is None or mount_type == "devfs":
+        # FreeBSD has no tmpfs: /dev/shm is either missing or a devfs
+        # directory whose statvfs reports 1 KiB instead of real capacity.
+        # shm_open allocates kernel objects bounded by RAM, so budget the
+        # frame pool from physical memory instead.
+        storage_stats = psutil.virtual_memory()
+        mount_type = "ram"
 
     total_mb = round(storage_stats.total / pow(2, 20), 1)
     used_mb = round(storage_stats.used / pow(2, 20), 1)
@@ -1675,7 +1683,7 @@ def calculate_shm_requirements(config) -> dict:
         "total": total_mb,
         "used": used_mb,
         "free": free_mb,
-        "mount_type": get_fs_type("/dev/shm"),
+        "mount_type": mount_type,
         "available": round(available_shm, 1),
         "camera_frame_size": cam_total_frame_size,
         "shm_frame_count": shm_frame_count,
