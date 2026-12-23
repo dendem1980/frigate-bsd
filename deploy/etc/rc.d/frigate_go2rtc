@@ -1,0 +1,13 @@
+#!/bin/sh
+. /etc/rc.subr
+
+name=frigate_go2rtc
+rcvar=frigate_go2rtc_enable
+
+command=/usr/sbin/daemon
+procname=/usr/local/bin/go2rtc
+pidfile=/var/run/frigate_go2rtc.pid
+command_args="-p /var/run/frigate_go2rtc.pid -o /var/log/frigate/go2rtc/current -m 3 /usr/local/bin/go2rtc -c /etc/frigate/go2rtc.yaml"
+
+load_rc_config $name
+run_rc_command "$1"
