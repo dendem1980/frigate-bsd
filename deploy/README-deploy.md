@@ -40,6 +40,24 @@ sysrc frigate_enable=YES frigate_go2rtc_enable=YES nginx_enable=YES
 
 UI: `http://192.168.0.40:8971`.
 
+## Поведение скриптов
+
+- Скрипты запускаются из любого каталога: путь к репозиторию определяется по
+  расположению скрипта (`REPO_DIR` можно переопределить).
+- При ошибке скрипт завершается с ненулевым кодом, печатает хвост своего лога
+  в stderr и не маскирует сбой следующими командами.
+- Основные параметры переопределяются через окружение: `LOG_FILE`,
+  `VENV`, `PYTHON`, `STUBS_DIR`, `SHERPA_WHEEL`, `WHEELS_DIR` (venv);
+  `GO2RTC_SRC`, `GO2RTC_BIN` (сборка go2rtc); `WEB_DIR`, `WEB_ROOT`
+  (сборка UI); `PORT_DIR`, `INCLUDE_DIR`, `MAKE_JOBS` (сборка OpenCV);
+  `MODELS_SRC`, `DESTDIR`, `CONFIG_DIR`, `FRIGATE_MODELS_DIR` (раскладка).
+- `jail_deploy_services.sh` проверяет наличие всех исходников до изменений,
+  ставит rc.d/sbin/nginx-конфиг, синхронизирует миграции и модели, не
+  перезаписывает существующие config.yaml и go2rtc.yaml, затем проверяет
+  конфиг nginx (`NGINX_BIN` можно переопределить).
+- `jail_venv_setup.sh` устанавливает точные версии Python-пакетов и проверяет
+  SHA256 колёс ncnn/sherpa_onnx перед установкой.
+
 ## Решения по зависимостям (согласованы с владельцем)
 
 | Модуль | Решение |
