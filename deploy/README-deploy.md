@@ -1,6 +1,6 @@
 # Деплой Frigate 0.18.3 в jail (FreeBSD 15.1, нативно)
 
-Всё собрано нативно в jail `frigate` (CTID 109, 192.168.0.40) на хосте
+Всё собирано нативно в jail `frigate` (CTID 109, 192.168.0.40) на хосте
 `192.168.0.15` (Xeon E5-2620 v2, Ivy Bridge, только AVX). Готовый пакет
 `frigate-native-0.18.3.pkg` с .9 **не использовался** (собран под другой ISA);
 отсюда взяты только CPU-независимые артефакты: rc.d-скрипты, nginx.conf,
@@ -14,16 +14,17 @@ go2rtc.yaml, миграции БД (с исправлением 006), стати
   стримы камер frigate пушит сам через API
 - `config/config.yaml.example` — конфиг (детектор ncnn, камера doroga, audio_transcription выключен)
 - `migrations/` — миграции БД из pkg (006 исправлена: индекс по `objects`, а не по несуществующему `regions`)
+- `ports/` — локальные FreeBSD-порты для зависимостей, отсутствующих в pkg
 - `scripts/` — скрипты установки, executed inside jail
 
 ## Порядок установки (внутри jail)
 
 ```sh
-# 1. pkg-зависимости (скомпилированные — из pkg latest)
+# 1. pkg-зависимости + локальные порты (onvif/transformers/sherpa при отсутствии в pkg)
 sh scripts/jail_deps_install.sh        # лог: /tmp/deps_install.log
 # 2. node22 для сборки UI
 sh scripts/jail_install_node.sh
-# 3. venv + pip-зависимости + ncnn wheel + заглушки
+# 3. venv + pip-зависимости (только точные версии) + заглушки
 sh scripts/jail_venv_setup.sh          # лог: /tmp/venv_setup.log
 # 4. сборка go2rtc (исходники github.com/AlexxIT/go2rtc)
 sh scripts/jail_build_go2rtc2.sh       # лог: /tmp/build_go2rtc.log
@@ -46,16 +47,20 @@ UI: `http://192.168.0.40:8971`.
 |---|---|
 | opencv | pkg `py312-opencv-python-headless` 5.1.0 (native; пин frigate 4.11 — API совместим, проверен импортом) |
 | numpy | pkg 2.4.6 (на .9 работает 1.26.4; выбран pkg-вариант осознанно) |
-| pydantic v2 | pkg `py312-pydantic-core` 2.50.5 + pip `pydantic==2.14.*` `--no-deps` |
+| pydantic v2 | pkg `py312-pydantic-core` + pip `pydantic==2.14.*` `--no-deps` |
 | fastapi/starlette/uvicorn | версии из pkg (0.165/1.10/0.57) |
-| norfair, ws4py, titlecase, starlette-context, onvif-zeep-async | pip (чистый Python) |
-| onnxruntime, librosa, soundfile | pkg (нативно, заглушки не нужны) |
-| transformers, tflite_runtime, ai_edge_litert, faster_whisper, sherpa_onnx | заглушки (ленивые импорты, не нужны для ncnn-пути) |
+| norfair, ws4py, titlecase, filterpy, rich, zeep, pywebpush, py-vapid, http-ece | pip (точные версии, чистый Python) |
+| onvif-zeep-async | локальный порт `deploy/ports/net/py-onvif-zeep-async` (fallback из `jail_deps_install.sh`) |
+| transformers | локальный порт `deploy/ports/misc/py-transformers` (отдельный репозиторий: https://github.com/dendem1980/transformers-freebsd) |
+| ncnn | системный пакет/сборка из `frigate-vulkan` (без wheel в venv) |
+| sherpa_onnx | системный порт/pkg `py312-sherpa-onnx` (без stub) |
+| onnxruntime, librosa, soundfile, starlette-context, regex, filelock, matplotlib, pygments, markdown-it-py, httpx, attrs, isodate, lxml, platformdirs, requests-toolbelt, requests-file, packaging, tqdm, huggingface-hub, tokenizers, safetensors, accelerate | pkg |
+| tflite_runtime, ai_edge_litert, faster_whisper | заглушки (ленивые импорты, не нужны для ncnn-пути) |
 | tensorflow | не ставится (только ленивый импорт в обучении классификаторов) |
 | go2rtc | сборка из исходников в jail (`go build`, web UI встроен из `www/`) |
 | веб-UI | сборка из `web/` в jail (node22, `vite build --base=/`) |
 
-##_patчи FreeBSD (в vendored `frigate/`)
+## Патчи FreeBSD (в vendored `frigate/`)
 
 - `util/services.py` — psutil вместо `/proc/<pid>/stat`
 - `api/app.py` — логи из `/var/log/frigate/<service>/current`

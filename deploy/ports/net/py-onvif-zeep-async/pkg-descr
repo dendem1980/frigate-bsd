@@ -1,0 +1,2 @@
+onvif-zeep-async is the ONVIF bindings for python-zeep, with
+async support (onvif_zeep_async). It installs the `onvif` Python package.
