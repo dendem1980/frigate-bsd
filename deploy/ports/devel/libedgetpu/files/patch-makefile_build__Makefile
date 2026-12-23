@@ -1,0 +1,91 @@
+diff --git a/makefile_build/Makefile b/makefile_build/Makefile
+index ef7d290..4932ff8 100644
+--- makefile_build/Makefile
++++ makefile_build/Makefile
+@@ -1,6 +1,6 @@
+ # Make uses /bin/sh by default, which is incompatible with the bashisms seen
+ # below.
+-SHELL := /bin/bash
++SHELL := /usr/local/bin/bash
+ 
+ ifeq ($(origin MAKEFILE_DIR), undefined)
+ 	MAKEFILE_DIR := $(shell dirname $(realpath $(lastword $(MAKEFILE_LIST))))
+@@ -13,6 +13,7 @@ MKDIR = if [ ! -d $(dir $@) ]; then mkdir -p $(dir $@); fi
+ CC=gcc
+ CXX=g++
+ FLATC=flatc
++PYTHON ?= python3
+ 
+ LIBEDGETPU_CFLAGS := \
+ 	-fPIC \
+@@ -22,7 +23,7 @@ LIBEDGETPU_CFLAGS := \
+ LIBEDGETPU_CXXFLAGS := \
+ 	-fPIC \
+ 	-Wall \
+-	-std=c++14 \
++	-std=c++17 \
+ 	-DDARWINN_PORT_DEFAULT
+ 
+ LIBEDGETPU_LDFLAGS := \
+@@ -30,9 +31,8 @@ LIBEDGETPU_LDFLAGS := \
+ 	-shared \
+ 	-Wl,--soname,libedgetpu.so.1 \
+ 	-Wl,--version-script=$(BUILDROOT)/tflite/public/libedgetpu.lds \
+-	-fuse-ld=gold \
+ 	-lflatbuffers \
+-	-labsl_flags \
++	-labsl_flags_parse -labsl_flags_usage -labsl_flags_usage_internal -labsl_flags_config -labsl_flags_program_name -labsl_flags_commandlineflag -labsl_flags_commandlineflag_internal -labsl_flags_private_handle_accessor \
+ 	-labsl_flags_internal \
+ 	-labsl_flags_reflection \
+ 	-labsl_flags_marshalling \
+@@ -40,7 +40,7 @@ LIBEDGETPU_LDFLAGS := \
+ 	-labsl_hashtablez_sampler \
+ 	-labsl_raw_hash_set \
+ 	-labsl_str_format_internal \
+-	-lusb-1.0
++	-lusb
+ 
+ LIBEDGETPU_FLATC_SRCS := \
+ 	$(BUILDROOT)/executable/executable.fbs \
+@@ -59,7 +59,8 @@ LIBEDGETPU_INCLUDES := \
+ 	$(BUILDDIR)/$(BUILDROOT)
+ LIBEDGETPU_INCLUDES := $(addprefix -I,$(LIBEDGETPU_INCLUDES))
+ 
+-LIBEDGETPU_CSRCS := $(TFROOT)/tensorflow/lite/c/common.c
++# TF 2.16: C API impl moved to core/c/common.cc (C++); compiled as C++ below
++LIBEDGETPU_CSRCS :=
+ LIBEDGETPU_COBJS := $(call TOBUILDDIR,$(patsubst %.c,%.o,$(LIBEDGETPU_CSRCS)))
+ 
+ LIBEDGETPU_CCSRCS := \
+@@ -140,7 +141,8 @@ LIBEDGETPU_CCSRCS := \
+ 	$(BUILDROOT)/tflite/edgetpu_c.cc \
+ 	$(BUILDROOT)/tflite/edgetpu_delegate_for_custom_op.cc \
+ 	$(BUILDROOT)/tflite/edgetpu_delegate_for_custom_op_tflite_plugin.cc \
+-	$(TFROOT)/tensorflow/lite/util.cc
++	$(TFROOT)/tensorflow/lite/util.cc \
++	$(TFROOT)/tensorflow/lite/core/c/common.cc
+ LIBEDGETPU_CCOBJS := $(call TOBUILDDIR,$(patsubst %.cc,%.o,$(LIBEDGETPU_CCSRCS)))
+ 
+ # In order to support direct and throttled mode - we need to compile two files
+@@ -173,7 +175,7 @@ firmware:
+ 	  FILENAME=$${FILE##*/} ; \
+ 	  FILEBASE=$${FILENAME%.*} ; \
+ 	  echo "const unsigned char ""$$FILEBASE"" [] = {" >> $(LIBEDGETPU_FW_OUTPUT) ; \
+-	  xxd -i < "$$FILE" >> $(LIBEDGETPU_FW_OUTPUT) ; \
++	  $(PYTHON) $(MAKEFILE_DIR)/firmware_gen.py "$$FILE" >> $(LIBEDGETPU_FW_OUTPUT) ; \
+ 	  echo "};" >> $(LIBEDGETPU_FW_OUTPUT) ; \
+ 	  echo "constexpr unsigned int ""$$FILEBASE""_len = sizeof(""$$FILEBASE"")/sizeof(unsigned char);" >> $(LIBEDGETPU_FW_OUTPUT) ; \
+ 	  echo "" >> $(LIBEDGETPU_FW_OUTPUT) ; \
+@@ -212,3 +214,12 @@ libedgetpu-throttled: | firmware $(LIBEDGETPU_FLATC_OBJS) $(LIBEDGETPU_COBJS) $(
+ 	@echo "Building throttled libedgetpu.so"
+ 	@$(CXX) $(LIBEDGETPU_CCFLAGS) $(LIBEDGETPU_LDFLAGS) $(LIBEDGETPU_COBJS) $(LIBEDGETPU_CCOBJS) $(LIBEDGETPU_STD_CCOBJS) -o $(BUILDDIR)/throttled/k8/libedgetpu.so.1.0
+ 	@ln -sf $(BUILDDIR)/throttled/k8/libedgetpu.so.1.0 $(BUILDDIR)/throttled/k8/libedgetpu.so.1
++
++# --- FreeBSD adaptations ---
++# flatbuffers: системная версия pkg 25.12.19 (flatc + headers + libflatbuffers.so).
++# TF schema_generated.h перегенерирован системным flatc (бэкап: *.orig23).
++LIBEDGETPU_INCLUDES += -I/usr/local/include
++LIBEDGETPU_LDFLAGS += -L/usr/local/lib -pthread
++# lld отвергает апстрим-version-script (экспорт operator new/delete из libc++,
++# где они weak); bfd принимает так же как GNU ld.
++LIBEDGETPU_LDFLAGS += -fuse-ld=bfd
