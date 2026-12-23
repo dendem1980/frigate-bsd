@@ -142,7 +142,11 @@ def get_cpu_stats() -> dict[str, dict]:
                 cpu_average_usage = 0.0
 
             try:
-                mem_pct = process.memory_percent()
+                mem_res = process.memory_info().rss / 1024
+                if docker_memlimit > 0:
+                    mem_pct = (mem_res / docker_memlimit) * 100
+                else:
+                    mem_pct = (mem_res / total_mem) * 100
             except Exception:
                 mem_pct = 0.0
 
@@ -1638,10 +1642,11 @@ def calculate_shm_requirements(config) -> dict:
         used_mb = round(storage_stats.used / pow(2, 20), 1)
         free_mb = round(storage_stats.free / pow(2, 20), 1)
         mount_type = get_fs_type("/dev/shm")
+        shm_available_mb = total_mb
     except (FileNotFoundError, OSError):
         # FreeBSD: /dev/shm does not exist. POSIX shared memory (shm_open)
         # is kernel-managed and RAM-backed there, so size the frame buffers
-        # from system memory instead of bailing out.
+        # from currently available system memory instead of bailing out.
         try:
             vm = psutil.virtual_memory()
         except Exception:
@@ -1650,6 +1655,7 @@ def calculate_shm_requirements(config) -> dict:
         used_mb = round(vm.used / pow(2, 20), 1)
         free_mb = round(vm.available / pow(2, 20), 1)
         mount_type = "ram"
+        shm_available_mb = free_mb
 
     # required for log files + nginx cache
     min_req_shm = 40 + 10
@@ -1657,7 +1663,7 @@ def calculate_shm_requirements(config) -> dict:
     if config.birdseye.restream:
         min_req_shm += 8
 
-    available_shm = total_mb - min_req_shm
+    available_shm = max(shm_available_mb - min_req_shm, 0)
     cam_total_frame_size = 0.0
 
     for camera in config.cameras.values():
