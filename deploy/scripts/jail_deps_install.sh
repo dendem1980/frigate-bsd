@@ -1,10 +1,46 @@
 #!/bin/sh
-# Install frigate runtime deps in jail from pkg. Log to /tmp/deps_install.log
-exec >> /tmp/deps_install.log 2>&1
-echo "=== START $(date) ==="
-echo "--- deps of py312-fastapi (check pydantic version) ---"
-pkg rquery '%n-%v depends on: %dd' py312-fastapi
-pkg install -y \
+# Install frigate runtime deps in the jail from pkg.
+# Override LOG_FILE or PKG_REPO to keep the log elsewhere or select a repo.
+set -eu
+
+LOG_FILE="${LOG_FILE:-/tmp/deps_install.log}"
+mkdir -p "$(dirname "$LOG_FILE")"
+exec 3>&2
+exec >>"$LOG_FILE" 2>&1
+
+cleanup() {
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "=== FAILED rc=$rc $(date) ==="
+        echo "--- last 30 log lines ($LOG_FILE) ---" >&3
+        tail -n 30 "$LOG_FILE" >&3
+    else
+        echo "dependencies installed successfully (log: $LOG_FILE)" >&3
+    fi
+    exit "$rc"
+}
+trap cleanup EXIT
+
+log() {
+    echo "$*"
+}
+
+log "=== START $(date) ==="
+if [ -n "${PKG_REPO:-}" ]; then
+    log "pkg repo: $PKG_REPO"
+    PKG_REPO_ARGS="-r $PKG_REPO"
+else
+    log "pkg repo: configured default"
+    PKG_REPO_ARGS=""
+fi
+
+# shellcheck disable=SC2086
+if ! pkg $PKG_REPO_ARGS rquery '%n-%v depends on: %dd' py312-fastapi; then
+    log "WARN: pkg rquery py312-fastapi failed"
+fi
+
+# shellcheck disable=SC2086
+pkg $PKG_REPO_ARGS install -y \
   ffmpeg \
   py312-opencv-python-headless py312-av py312-pillow py312-scipy \
   py312-pydantic-core py312-ciso8601 py312-rapidfuzz py312-shapely py312-pyclipper \
@@ -17,7 +53,7 @@ pkg install -y \
   py312-multipart py312-zeep py312-py3nvml \
   py312-onnxruntime py312-librosa py312-soundfile py312-paho-mqtt \
   nginx
-echo "=== main pkg install exit=$? $(date) ==="
-pkg install -y go
-echo "=== go install exit=$? $(date) ==="
-echo "=== DONE $(date) ==="
+# shellcheck disable=SC2086
+pkg $PKG_REPO_ARGS install -y go
+
+log "=== DONE $(date) ==="
