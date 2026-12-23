@@ -81,3 +81,8 @@ We use [Weblate](https://hosted.weblate.org/projects/frigate-nvr/) to support la
 ---
 
 **Copyright © 2026 Frigate, Inc.**
+
+## FreeBSD (frigate-bsd)
+
+For the native FreeBSD jail deployment used in this fork, see [`deploy/README-deploy.md`](deploy/README-deploy.md).
+Key points: ncnn/sherpa-onnx come from system packages/ports, `onvif-zeep-async` and `transformers` are provided as local FreeBSD ports (`deploy/ports/`), and the venv keeps only a small set of exact-version pure-Python pins.
