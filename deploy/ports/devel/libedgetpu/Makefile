@@ -16,8 +16,12 @@ LICENSE_FILE=	${WRKSRC}/LICENSE
 
 # The second distfile is a subset of the OFFICIAL TensorFlow v2.16.1 source
 # archive (only tensorflow/lite/**), re-packed as-is.  libedgetpu needs the
-# TFLite C/C++ API headers plus two TF translation units (util.cc,
-# core/c/common.cc).  Derivation and the SHA256 of the official archive are
+# TFLite C/C++ API headers plus three TF translation units (util.cc,
+# array.cc, core/c/common.cc).  util.cc instantiates TfLiteArrayDeleter
+# (defined in array.cc), so array.cc is compiled in as well: libedgetpu
+# must be self-contained w.r.t. TFLite symbols, because Python's
+# interpreter loads it via dlopen/RTLD_LOCAL and the TFLite runtime
+# symbols are not visible in that scope.  Derivation and the SHA256 of the official archive are
 # documented in the project README:
 # https://github.com/dendem1980/libedgetpu-freebsd
 #
@@ -78,8 +82,12 @@ do-install:
 
 do-test:
 	@${FILE} ${WRKDIR}/out/direct/k8/libedgetpu.so.1.0 | \
-		grep -q "shared library"
+		grep -Eq "shared (library|object)"
 	@nm -D ${WRKDIR}/out/direct/k8/libedgetpu.so.1.0 | \
 		grep -q "edgetpu"
+	@nm -D -u ${WRKDIR}/out/direct/k8/libedgetpu.so.1.0 | \
+		grep -q "_ZN6tflite" && \
+		{ echo "ERROR: undefined TFLite symbols (libedgetpu must be self-contained)"; exit 1; } || \
+		true
 
 .include <bsd.port.mk>

@@ -57,12 +57,13 @@ index ef7d290..4932ff8 100644
  LIBEDGETPU_COBJS := $(call TOBUILDDIR,$(patsubst %.c,%.o,$(LIBEDGETPU_CSRCS)))
  
  LIBEDGETPU_CCSRCS := \
-@@ -140,7 +141,8 @@ LIBEDGETPU_CCSRCS := \
+@@ -140,7 +141,9 @@ LIBEDGETPU_CCSRCS := \
  	$(BUILDROOT)/tflite/edgetpu_c.cc \
  	$(BUILDROOT)/tflite/edgetpu_delegate_for_custom_op.cc \
  	$(BUILDROOT)/tflite/edgetpu_delegate_for_custom_op_tflite_plugin.cc \
 -	$(TFROOT)/tensorflow/lite/util.cc
 +	$(TFROOT)/tensorflow/lite/util.cc \
++	$(TFROOT)/tensorflow/lite/array.cc \
 +	$(TFROOT)/tensorflow/lite/core/c/common.cc
  LIBEDGETPU_CCOBJS := $(call TOBUILDDIR,$(patsubst %.cc,%.o,$(LIBEDGETPU_CCSRCS)))
  
