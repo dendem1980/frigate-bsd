@@ -41,6 +41,10 @@ if ! pkg info -e py312-transformers >/dev/null 2>&1; then
   echo "=== installing py312-transformers from local port ==="
   make -C "$REPO_DIR/deploy/ports/misc/py-transformers" install
 fi
+if ! pkg info -e py312-faster-whisper >/dev/null 2>&1; then
+  echo "=== installing py312-faster-whisper from local port ==="
+  make -C "$REPO_DIR/deploy/ports/audio/py-faster-whisper" install
+fi
 pkg install -y go
 echo "=== go install exit=$? $(date) ==="
 echo "=== DONE $(date) ==="
