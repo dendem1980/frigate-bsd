@@ -1165,10 +1165,12 @@ async def logs(
         except FileNotFoundError:
             yield "Log file not found.\n"
 
+    # Docker uses s6 log files under /dev/shm; the native FreeBSD install
+    # writes daemon output to /var/log/frigate instead.
     log_locations = {
-        "frigate": "/dev/shm/logs/frigate/current",
-        "go2rtc": "/dev/shm/logs/go2rtc/current",
-        "nginx": "/dev/shm/logs/nginx/current",
+        "frigate": "/var/log/frigate/frigate/current",
+        "go2rtc": "/var/log/frigate/go2rtc/current",
+        "nginx": "/var/log/frigate/nginx/current",
     }
     service_location = log_locations.get(service)
 

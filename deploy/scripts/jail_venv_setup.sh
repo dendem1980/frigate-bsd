@@ -21,7 +21,8 @@ $VP/pip install --no-deps \
   'py-vapid==1.9.6' \
   'http-ece==1.2.3' || exit 1
 # generated version file
-echo 'VERSION = "0.18.3"' > /root/frigate-bsd/frigate/version.py
+REPO_DIR="${REPO_DIR:-/root/frigate-bsd}"
+echo 'VERSION = "0.18.3"' > "$REPO_DIR/frigate/version.py"
 # stubs for modules absent from pkg (only when stub dir is provided)
 SP=$($VP/python -c "import sysconfig;print(sysconfig.get_paths()['purelib'])")
 echo "SP=$SP"
@@ -30,7 +31,7 @@ if [ -d /tmp/stubs ] && ls /tmp/stubs/* >/dev/null 2>&1; then
 fi
 ls $SP | grep -E 'transformers|tflite|ai_edge|faster_whisper' || true
 # core import smoke
-export PYTHONPATH=/root/frigate-bsd
+export PYTHONPATH="${REPO_DIR:-/root/frigate-bsd}"
 $VP/python - <<'PY'
 import pydantic, cv2, numpy
 print('pydantic', pydantic.VERSION)
