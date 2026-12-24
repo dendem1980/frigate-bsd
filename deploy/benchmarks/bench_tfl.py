@@ -23,7 +23,7 @@ cfg_dict = {
     "num_threads": threads,
     "model": {
         "path": "/usr/local/share/frigate/models/cpu_model.tflite",
-        "model_type": "ssd-mobilenet",
+        "model_type": "ssd",
         "width": 320,
         "height": 320,
         "input_tensor": "nhwc",
