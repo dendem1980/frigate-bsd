@@ -3,6 +3,39 @@
 Bench harness for video-detector backends on CPU, used to pick the production
 backend for frigate on FreeBSD (jail 192.168.0.9).
 
+## Frigate 0.18 model description format
+
+Since 0.17/0.18 the detector model is described in `config.yml` with explicit
+input contract fields (see `frigate/detectors/detector_config.py`):
+
+```yaml
+model:
+  path: /path/to/model.onnx          # model file (or plus://<id> for Frigate+)
+  model_type: yolo-generic           # ssd | yolox | yolonas | yolo-generic | rfdetr | dfine
+  width: 320                         # model input width (default 320)
+  height: 320                        # model input height
+  input_tensor: nchw                 # nchw | nhwc | hwnc | hwcn (default nhwc)
+  input_pixel_format: rgb            # rgb | bgr | yuv (default rgb)
+  input_dtype: float_denorm          # int (uint8) | float (0..1) | float_denorm (raw 0..255)
+  labelmap_path: /path/labels.txt    # "N name" lines; optional `labelmap:` dict merges overrides
+```
+
+`_transform_input()` in `frigate/object_detection/base.py` applies it:
+`float` -> `astype(float32) / 255`; `float_denorm` -> `astype(float32)` only;
+`int` -> passed through as uint8.
+
+Consequences for the dbro v22 exports used in these benches:
+
+- dbro ONNX (`yolov9t-v22-best_320.onnx`): `input_tensor: nchw`,
+  `input_dtype: float` (0..1, frigate divides by 255),
+  `input_pixel_format: rgb`, `model_type: yolo-generic`, 18-class labelmap.
+  Raw 0..255 input saturates the graph (see normalization section below).
+- dbro TFLite (onnx2tf output): NHWC `[1,320,320,3]` float32, same
+  `float` (0..1) contract.
+- mobiledet (`ssdlite_mobiledet_coco_qat_postprocess.tflite`):
+  `model_type: ssd`, NHWC uint8 input quantized `(scale=1/128, zp=128)`
+  (i.e. RGB normalized to -1..1), 4 postprocessed SSD outputs, COCO-80 map.
+
 ## Test platform
 
 - **CPU: Intel Xeon E5-2680 v4 @ 2.40 GHz** (Broadwell-EP, 14 cores / 28 threads,
@@ -26,12 +59,27 @@ backend for frigate on FreeBSD (jail 192.168.0.9).
   detection totals (`conf=0.4`, NMS `iou=0.45`) as a decode/sanity check —
   a backend that reports 0 detections is misconfigured, not "fast".
 
-## Input normalization caveat (important)
+## Input normalization (important, corrected)
 
-dbro v22 ONNX exports (and the illuni `-ov` exports) expect **raw 0..255 float
-input** — the /255 scaling is baked into the graph. Feeding 0..1 yields zero
-detections. Verified empirically on frame data. The tflite models converted
-from them keep the same contract (input NHWC, raw 0..255).
+The correct normalization for the dbro v22 / illuni YOLOv9 exports is
+**/255 -> [0,1] float input** (frigate `input_dtype: float`; `_transform_input`
+divides by 255). There is NO /255 divide node baked into the ONNX graph (0
+Div/Mul nodes; input goes straight into Conv).
+
+An earlier note in this file claimed the opposite (raw 0..255 expected). That
+was wrong: raw 0..255 input SATURATES the graph (thousands of anchors with
+score=1.000, person-dominant garbage on any footage, including birds/geese).
+The "0..255 gives detections, 0..1 gives zero" impression came from testing
+on an empty night-road clip with no objects at all.
+
+Gold-standard verification (bus.jpg, Ultralytics demo, bus + people):
+illuni-640 /255 -> bus @0.947 + person @0.883; dbro-t-v22-320 /255 ->
+bus @0.917 + person @0.756, boxes correct. The tflite models converted from
+them keep the same contract (input NHWC, float 0..1).
+
+Corollary: speed/RSS/eff_cores measurements are input-independent and stay
+valid regardless of normalization; detection totals and quality conclusions
+are only valid with /255 input.
 
 ## Usage
 
@@ -128,10 +176,193 @@ FreeBSD via ai_edge_litert.
    - variant A: `optimizations=[DEFAULT]` (float IO);
    - variant B: `TFLITE_BUILTINS_INT8`, uint8 input / float32 output.
 
+## Multi-video detection-quality + performance campaign (Dec 2026)
+
+Methodology (upgrade of the single-clip bench above):
+
+- 9 calibration videos (62..498 source frames each), decoded with system
+  ffmpeg (the frigate venv OpenCV build has no h264 decoder):
+  `ultralytics_ci_demo` (640x360, 62f), `kitti-inference-vid` (1226x370, 498f),
+  `dashboard_sample`, `ground-vehicles-airport`, `parking-management`,
+  `People-counting`, `birds-track` (1280x720), plus animals
+  `goose_swimming` (4K vp9) and `chicken_hypnosis` (1080p vp9) from Wikimedia.
+  Mixkit direct downloads are dead (HTTP 200 with 16 KB stubs); the
+  ultralytics GitHub releases asset set and Wikimedia Commons are the working
+  sources.
+- Per video: up to 90 evenly spaced frames (within the 60..120 requirement),
+  letterboxed to 320x320 (pad value 114), stored as raw uint8 RGB
+  (`frames320/<name>.raw`, 27.6 MB per video).
+- 5 configs x threads {1,4,6} x 9 videos on each host; frigate + go2rtc
+  stopped on `.9` for the duration.
+- Bench v2 scripts (`bench_onnx2.py`, `bench_tfl2.py`): env `BENCH_FRAMES` /
+  `BENCH_NFRAMES`, `rss_init_mb` (RSS right after model load) and `rss_mb`
+  (peak), accuracy stats (`conf_mean`, `conf_max`, full class histogram over
+  all frames), mobiledet 4-output SSD decode (boxes/classes/scores/num,
+  threshold 0.4, NMS IoU 0.45).
+
+Results on `.9` (mean over the 7 main videos, corrected normalization /255;
+see the normalization section: the first wave of this campaign ran with raw
+0..255 input which saturates the model and inflates both the detection
+totals and the post-processing time; those numbers were superseded by the
+rerun below):
+
+| config | threads | fps mean | ms_mean | RSS init MB | RSS peak MB | det raw/frame | conf_mean |
+|---|---|---|---|---|---|---|---|
+| dbro onnx fp32 | 1 | 30.3 | 32.6 | 99 | 351 | 13 | 0.457 |
+| dbro onnx fp32 | 4 | 79.1 | 12.3 | 100 | 352 | 13 | 0.457 |
+| dbro onnx fp32 | 6 | 91.5 | 10.6 | 100 | 352 | 13 | 0.457 |
+| dbro onnx fp16 | 1 | 30.8 | 32.2 | 101 | 355 | 13 | 0.457 |
+| dbro onnx fp16 | 4 | 87.1 | 11.1 | 103 | 356 | 13 | 0.457 |
+| dbro onnx fp16 | 6 | 103.3 | 9.3 | 103 | 355 | 13 | 0.457 |
+| dbro tflite fp32 | 1 | 30.1 | 33.1 | 85 | 328 | 13 | 0.457 |
+| dbro tflite fp32 | 4 | **90.4** | 10.7 | 86 | 328 | 13 | 0.457 |
+| dbro tflite fp32 | 6 | **104.1** | 9.2 | 86 | 328 | 13 | 0.457 |
+| dbro tflite fp16 | 1 | 30.4 | 32.5 | 84 | 327 | 13 | 0.457 |
+| dbro tflite fp16 | 4 | 90.1 | 10.7 | 84 | 327 | 13 | 0.457 |
+| dbro tflite fp16 | 6 | **104.9** | 9.2 | 84 | 327 | 13 | 0.457 |
+| mobiledet (QAT int8) | 1 | 13.5 | 73.8 | 78 | 424 | 6 (cap 10/frame) | 0.574 |
+| mobiledet (QAT int8) | 4 | 45.6 | 21.6 | 78 | 424 | 6 (cap 10/frame) | 0.574 |
+| mobiledet (QAT int8) | 6 | 61.0 | 16.1 | 78 | 424 | 6 (cap 10/frame) | 0.574 |
+
+Per-video accuracy (dbro onnx fp32, 4 threads, conf 0.4):
+
+| video | det raw/frame | det NMS/frame | conf mean/max | top classes |
+|---|---|---|---|---|
+| kitti-inference-vid | 14 | 2.5 | 0.612 / 0.911 | car x1193, bus x12, truck x8 |
+| dashboard_sample | 62 | 10.4 | 0.596 / 0.910 | car x5617 |
+| ultralytics_ci_demo | 7 | 3.1 | 0.461 / 0.638 | person x378, bird x79 |
+| ground-vehicles-airport | 6 | 1.0 | 0.576 / 0.792 | person x431, truck x122 |
+| People-counting | 1 | 0.2 | 0.526 / 0.727 | person x112 |
+| parking-management | 0 | 0.2 | - | (near-empty) |
+| birds-track | 0 | 0.0 | - | model misses small distant birds |
+| goose_swimming (4K) | 0 | 0.0 | - | idem |
+| chicken_hypnosis | 11 | 1.2 | 0.619 / 0.881 | person x987 (spurious) |
+
+Findings:
+
+1. **Accuracy is identical across all dbro configs** (onnx fp32/fp16, tflite
+   fp32/fp16 produce the exact same detection totals and histograms): the
+   fp16 conversion and the onnx->tflite conversion lose nothing.
+2. **tflite fp32 (XNNPACK) is the speed winner**: 90.4 fps at 4 threads,
+   104.1 at 6 (+14% / +14% over ORT fp32), with low RSS init (86 MB).
+3. **ORT fp16 is a real upgrade now**: +10% at 4 threads, +13% at 6 (103.3
+   vs 91.5 fps at 6). The first-wave "+2%" figure was an artifact of the
+   saturated-input post-processing overhead masking the kernel gains.
+4. **mobiledet is the slowest** (45.6 fps at 4 threads) and caps at 10
+   detections/frame, but has the lowest model RSS init (78 MB).
+5. dbro v22 quality: with correct normalization the detections are plausible
+   on traffic footage (car/person/bus classes, conf up to 0.91), but the
+   model misses small distant objects (birds/geese: 0 detections) and shows
+   one spurious person cluster on the chicken clip. Out-of-domain for
+   general footage; fine for relative runtime comparison.
+
+Results on `.15` (jail 109, Xeon E5-2620 v2 @ 2.1 GHz, Ivy Bridge, no AVX2;
+mean over the 7 main videos, corrected normalization):
+
+| config | threads | fps mean | ms_mean | RSS init MB | RSS peak MB | det raw/frame | conf_mean |
+|---|---|---|---|---|---|---|---|
+| dbro onnx fp32 | 1 | 13.5 | 73.3 | 156 | 406 | 13 | 0.457 |
+| dbro onnx fp32 | 4 | 31.6 | 31.3 | 157 | 408 | 13 | 0.457 |
+| dbro onnx fp32 | 6 | 31.0 | 31.5 | 158 | 407 | 13 | 0.457 |
+| dbro onnx fp16 | 4 | 30.9 | 31.9 | 160 | 414 | 13 | 0.457 |
+| dbro onnx fp16 | 6 | 29.7 | 32.9 | 160 | 415 | 13 | 0.457 |
+| dbro tflite fp32 | 1 | 12.8 | 77.3 | 141 | 385 | 13 | 0.457 |
+| dbro tflite fp32 | 4 | **41.1** | 23.6 | 141 | 385 | 13 | 0.457 |
+| dbro tflite fp32 | 6 | **48.6** | 19.9 | 141 | 385 | 13 | 0.457 |
+| dbro tflite fp16 | 4 | 41.2 | 23.5 | 144 | 388 | 13 | 0.457 |
+| dbro tflite fp16 | 6 | 48.0 | 20.1 | 144 | 388 | 13 | 0.457 |
+| mobiledet (QAT int8) | 1 | 6.0 | 165.8 | 133 | 480 | 6 (cap 10/frame) | 0.574 |
+| mobiledet (QAT int8) | 4 | 20.8 | 47.3 | 133 | 480 | 6 (cap 10/frame) | 0.574 |
+| mobiledet (QAT int8) | 6 | 26.1 | 37.7 | 133 | 480 | 6 (cap 10/frame) | 0.574 |
+
+`.15` findings:
+
+1. Detection totals and histograms are identical to `.9` (13 raw/frame,
+   conf 0.457/0.911): full cross-host reproducibility.
+2. tflite fp32/fp16 win big: 41.1 fps at 4 threads (+30% over ORT fp32),
+   48.6 at 6 (+57%), a larger relative gap than on `.9`.
+3. ORT fp16 is on par or slightly SLOWER than fp32 here (29.7 vs 31.0 at 6
+   threads): without AVX2 the MLAS fp16 kernels give no benefit. The fp16
+   upgrade only makes sense on AVX2+ hosts.
+4. Cross-CPU gap at 4 threads: `.9` is 2.2-2.5x faster (tflite 90.4 vs
+   41.1, onnx 79.1 vs 31.6), far above the 1.14x clock ratio, due to AVX2
+   256-bit GEMM kernels on Broadwell.
+
+## New models (separate matrix, `.9` only)
+
+Added per request, as separate matrices (old configs not rerun).
+
+### dbro small: yolov9s-v22-320 (ONNX, 320x320, 18 classes)
+
+| config | threads | fps mean | ms_mean | RSS init MB | RSS peak MB | det raw/frame | conf mean/max |
+|---|---|---|---|---|---|---|---|
+| small onnx fp32 | 1 | 10.5 | 94.8 | 133 | 381 | 32 | 0.483 / 0.937 |
+| small onnx fp32 | 4 | 22.8 | 43.6 | 134 | 381 | 32 | 0.483 / 0.937 |
+| small onnx fp32 | 6 | 32.2 | 31.0 | 135 | 382 | 32 | 0.483 / 0.937 |
+| small onnx fp16 | 1 | 10.8 | 91.9 | 137 | 384 | 32 | 0.483 / 0.937 |
+| small onnx fp16 | 4 | 24.4 | 41.0 | 137 | 388 | 32 | 0.483 / 0.937 |
+| small onnx fp16 | 6 | 34.9 | 28.7 | 138 | 391 | 32 | 0.483 / 0.937 |
+
+3.5x slower than the tiny variant at equal resolution (22.8 vs 79.1 fps at
+4 threads) for a 3.6x larger model (20.7 vs 5.8 MB); fp16 gives +7-8%;
+accuracy identical between fp32/fp16 (32 raw/frame after NMS 4.7).
+
+### YOLO26 n/s (onnx-community exports, 640x640, end-to-end, COCO-80)
+
+"YOLO23" does not exist; the current Ultralytics family (8.4.255, Dec 2026)
+is YOLO26. Weights from HuggingFace `onnx-community/yolo26{n,s}-ONNX`
+(`model.onnx` fp32, `model_fp16.onnx`). Contract: input `pixel_values`
+[1,3,640,640] float 0..1 NCHW; outputs `logits` [1,300,80] (raw logits,
+sigmoid applied in the bench) + `pred_boxes` [1,300,4] normalized cx,cy,w,h.
+End-to-end: no NMS needed (`bench_yolo26.py`). Frames extracted fresh at
+640x640 letterbox from the source videos (`frames640/`).
+
+| config | threads | fps mean | ms_mean | RSS init MB | RSS peak MB | det raw/frame | conf mean/max |
+|---|---|---|---|---|---|---|---|
+| yolo26n fp32 | 1 | 9.4 | 105.7 | 106 | 1103 | 5 | 0.531 / 0.944 |
+| yolo26n fp32 | 4 | 30.4 | 32.6 | 107 | 1100 | 5 | 0.531 / 0.944 |
+| yolo26n fp32 | 6 | 37.1 | 26.9 | 107 | 1101 | 5 | 0.531 / 0.944 |
+| yolo26n fp16 | 4 | 27.9 | 35.5 | 109 | 1112 | 5 | 0.531 / 0.944 |
+| yolo26n fp16 | 6 | 35.0 | 28.3 | 109 | 1113 | 5 | 0.531 / 0.944 |
+| yolo26s fp32 | 1 | 3.1 | 326.9 | 169 | 1154 | 5 | 0.564 / 0.964 |
+| yolo26s fp32 | 4 | 11.2 | 88.8 | 169 | 1153 | 5 | 0.564 / 0.964 |
+| yolo26s fp32 | 6 | 13.9 | 72.1 | 168 | 1153 | 5 | 0.564 / 0.964 |
+| yolo26s fp16 | 4 | 10.5 | 94.8 | 172 | 1153 | 5 | 0.564 / 0.964 |
+| yolo26s fp16 | 6 | 13.4 | 74.8 | 173 | 1155 | 5 | 0.564 / 0.964 |
+
+Findings:
+
+1. YOLO26n at 640x640 (30.4 fps at 4 threads) is 2.6x slower in absolute
+   fps than dbro tiny at 320x320, i.e. ~1.5x slower per megapixel; the
+   end-to-end head removes the NMS step entirely.
+2. YOLO26s is 2.7x slower than n (11.2 vs 30.4 fps at 4 threads).
+3. ORT fp16 is slightly SLOWER than fp32 on both YOLO26 sizes on this
+   Broadwell host (-8% n, -6% s at 4 threads), unlike the dbro graph where
+   fp16 gives +10-13%. Graph-topology dependent.
+4. Peak RSS is very high (~1.1 GB for n, ~1.15 GB for s) vs ~350 MB for the
+   dbro models: the 640x640 activations plus the 300-query head dominate.
+   Init RSS is modest (107/170 MB).
+5. Accuracy: plausible COCO detections (dashboard -> car, conf up to 0.94/0.96),
+   ~5 detections/frame at conf 0.4 averaged over the 9 videos.
+
+Campaign totals: 432 runs (main 9 videos x 5 configs x 3 threads x 2 hosts =
+270; small 2 configs x 3 threads x 9 videos = 54; YOLO26 4 configs x 3
+threads x 9 videos = 108).
+
 ## Files
 
-- `bench_onnx.py` — onnxruntime bench (argv: model labelmap res threads tag)
-- `bench_tfl.py` — ai_edge_litert bench (argv: model labelmap threads tag)
-- `run_matrix.sh` / `run_matrix_tfl.sh` — matrix runners
+- `bench_onnx.py` / `bench_tfl.py` — v1 benches (single clip, 640x640)
+- `bench_onnx2.py` / `bench_tfl2.py` — v2 benches (env-driven frames, memory
+  init/peak, accuracy stats, mobiledet SSD decode, /255 normalization)
+- `bench_yolo26.py` — YOLO26 end-to-end bench (sigmoid logits + normalized
+  cx,cy,w,h boxes, no NMS)
+- `extract_frames320.py` / `extract_frames640.py` / `extract_animals.py` —
+  calibration frame extraction (letterbox, raw uint8 RGB)
+- `matrix9.sh` / `matrix15.sh` (+ `*_anim.sh`) — campaign matrix runners for
+  `.9` and jail 109 on `.15`
+- `matrix9_small.sh` / `matrix9_yolo26.sh` — separate-matrix runners for the
+  small dbro variant and YOLO26 n/s
+- `aggregate.py` — jsonl results -> markdown tables
+- `run_matrix.sh` / `run_matrix_tfl.sh` — v1 matrix runners
 - `ptq_int8.py` — post-training quantization from onnx2tf saved_model
 - `mk_calib.py` — build calibration npy from a raw frame file
