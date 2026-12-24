@@ -36,6 +36,18 @@ if backend == "onnx":
             super().__init__(*a, **kw)
     ort.InferenceSession = _Patched
 
+if backend == "openvino":
+    import openvino as ov
+    _OrigCore = ov.Core
+    class _PatchedCore(_OrigCore):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            try:
+                self.set_property({"CPU": {"THREAD_NUM": threads}})
+            except Exception as e:
+                print("ov set_property failed:", e, flush=True)
+    ov.Core = _PatchedCore
+
 import cv2
 
 FRAMES = np.fromfile("/tmp/test_frames.raw", dtype=np.uint8)
