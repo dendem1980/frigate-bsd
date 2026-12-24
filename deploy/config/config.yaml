@@ -5,11 +5,14 @@ auth:
   enabled: false
 
 audio_transcription:
-  enabled: false
+  enabled: true
+  model_size: large
+  language: en
+  live_enabled: false
 
 detectors:
   ncnn:
-    type: ncnn
+    type: ncnn-rs
 
 model:
   path: /usr/local/share/frigate/models/yolov9t-640.ncnn.param
@@ -22,31 +25,76 @@ model:
   labelmap_path: /usr/local/share/frigate/models/labelmap.txt
 
 cameras:
+  test2:
+    enabled: false
+    audio:
+      enabled: true
+      listen:
+        - speech
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/test2_1
+          input_args: preset-rtsp-restream
+          roles:
+            - record
+            - audio
+        - path: rtsp://127.0.0.1:8554/test2_2
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+    detect:
+      enabled: true
+      width: 704
+      height: 576
+    live:
+      streams:
+        Stream 1: test2_1
+        Stream 2: test2_2
   doroga:
     enabled: true
+    audio:
+      enabled: true
+      min_volume: 20
+      listen:
+        - speech
+        - bark
     ffmpeg:
       inputs:
         - path: rtsp://127.0.0.1:8554/doroga_1
           input_args: preset-rtsp-restream
           roles:
             - record
+            - audio
         - path: rtsp://127.0.0.1:8554/doroga_2
           input_args: preset-rtsp-restream
           roles:
             - detect
     detect:
+      enabled: true
       width: 640
       height: 720
     live:
       streams:
         Stream 1: doroga_1
         Stream 2: doroga_2
-
 version: 0.18-0
-
 go2rtc:
   streams:
+    test2_1:
+      - ffmpeg:rtsp://127.0.0.1:8554/test2_1
+    test2_2:
+      - rtsp://127.0.0.1:8554/test2_2
     doroga_1:
-      - rtsp://192.168.0.104:554/Stream=0&onvif=0.sdp?real_stream
+      - rtsp://192.168.0.113:554/Stream=0&onvif=0.sdp?real_stream
     doroga_2:
-      - rtsp://192.168.0.104:554/Stream=1&onvif=0.sdp?real_stream
+      - rtsp://192.168.0.113:554/Stream=1&onvif=0.sdp?real_stream
+classification:
+  custom:
+    test_class:
+      enabled: true
+      name: test_class
+      threshold: 0.8
+      object_config:
+        objects:
+          - person
+        classification_type: sub_label
