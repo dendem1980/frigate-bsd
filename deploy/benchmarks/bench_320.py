@@ -27,11 +27,12 @@ if backend == "onnx":
     _Orig = ort.InferenceSession
     class _Patched(_Orig):
         def __init__(self, *a, **kw):
-            if "sess_options" not in kw:
+            so = kw.get("sess_options")
+            if so is None:
                 so = ort.SessionOptions()
-                so.intra_op_num_threads = threads
-                so.inter_op_num_threads = 1
-                kw["sess_options"] = so
+            so.intra_op_num_threads = threads
+            so.inter_op_num_threads = 1
+            kw["sess_options"] = so
             super().__init__(*a, **kw)
     ort.InferenceSession = _Patched
 
