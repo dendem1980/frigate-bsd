@@ -651,7 +651,12 @@ class FrigateApp:
         logger.info("Stopping...")
 
         # used by the docker healthcheck
-        Path("/dev/shm/.frigate-is-stopping").touch()
+        # FreeBSD: /dev/shm does not exist; this marker is only consumed by
+        # the docker/s6 healthcheck, so skip it when the path is unavailable.
+        try:
+            Path("/dev/shm/.frigate-is-stopping").touch()
+        except OSError:
+            pass
 
         # Cancel any running motion search jobs before setting stop_event
         stop_all_motion_search_jobs()
