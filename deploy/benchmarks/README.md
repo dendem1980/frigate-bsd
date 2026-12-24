@@ -52,6 +52,18 @@ $BENCH_PY bench_onnx.py models/yolov9t-v22-best_320.onnx models/dbro-labels18.tx
 $BENCH_PY bench_tfl.py  models/yolov9t-v22-best_320_float32.tflite models/dbro-labels18.txt 4 tag_t4
 ```
 
+## Cross-CPU comparison (dbro yolov9t v22-320, 60 frames, honest threads)
+
+| backend | threads | E5-2680 v4 @ 2.4 (`.9`) | E5-2620 v2 @ 2.1 (`.15`) | speedup |
+|---|---|---|---|---|
+| ONNX fp32 | 1 | 27.6 fps | 13.7 fps | 2.0x |
+| ONNX fp32 | 4 | 47.5 fps | 29.2 fps | 1.6x |
+
+The 2x per-core gap far exceeds the 1.14x clock ratio: the E5-2680 v4
+(Broadwell) has AVX2 (the E5-2620 v2 / Ivy Bridge does not), so MLAS/XNNPACK
+use 256-bit GEMM kernels there. fp16/tflite were not run on the Ivy Bridge
+host (no AVX2 -> most fp16/int8 kernel paths inactive).
+
 ## Results (dbro yolov9t-v22-best 320, 60 frames, CPU jail)
 
 | backend | threads | fps | ms_mean | ms_p95 | eff_cores | RSS MB | det raw/NMS |
