@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 from typing import Literal
 
-import ncnn
 import numpy as np
 from pydantic import ConfigDict, Field
 
@@ -16,6 +15,22 @@ from frigate.util.model import post_process_yolo
 logger = logging.getLogger(__name__)
 
 DETECTOR_KEY = "ncnn"
+
+
+def _import_ncnn():
+    """Import the ncnn wheel lazily, inside the worker process only.
+
+    detector_types imports every plugin module at startup, and Frigate then
+    forks detection workers from a preload forkserver. Importing the wheel
+    there initializes the OpenMP runtime in the forkserver parent, and the
+    first OMP region in a forked child aborts with
+    "OMP: Error #13: Assertion failure at kmp_affinity.cpp" on FreeBSD.
+    Deferring the import to detector construction keeps libomp out of the
+    parent process.
+    """
+    import ncnn
+
+    return ncnn
 
 
 class NcnnDeviceLost(RuntimeError):
@@ -77,6 +92,8 @@ class NcnnDetector(DetectionApi):
 
     def __init__(self, detector_config: NcnnDetectorConfig):
         super().__init__(detector_config)
+        ncnn = _import_ncnn()
+        self._ncnn = ncnn
         param_path = detector_config.model.path
         if not param_path.endswith(".param"):
             raise ValueError("ncnn: model.path must name an ncnn .param file")
@@ -123,7 +140,9 @@ class NcnnDetector(DetectionApi):
         self.net.load_param(param_path)
         self.net.load_model(bin_path)
         self.input_name, self.output_name = _parse_blob_names(param_path)
-        logger.info("ncnn: loaded %s (vulkan=%s)", param_path, self.net.opt.use_vulkan_compute)
+        logger.info(
+            "ncnn: loaded %s (vulkan=%s)", param_path, self.net.opt.use_vulkan_compute
+        )
 
         # The probe below must match the dtype Frigate will actually send.
         input_dtype = getattr(detector_config.model, "input_dtype", None)
@@ -149,7 +168,7 @@ class NcnnDetector(DetectionApi):
     def _extract(self, input_array: np.ndarray) -> np.ndarray:
         # ncnn.Mat borrows NumPy storage, so input_array must stay referenced
         # through extract() -- an inline temporary can be freed too early.
-        mat = ncnn.Mat(input_array)
+        mat = self._ncnn.Mat(input_array)
         extractor = self.net.create_extractor()
         extractor.input(self.input_name, mat)
         result, output = extractor.extract(self.output_name)
