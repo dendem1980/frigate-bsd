@@ -2,6 +2,7 @@
 
 import datetime
 import logging
+import os
 import subprocess
 import threading
 import time
@@ -45,6 +46,11 @@ try:
     from tflite_runtime.interpreter import Interpreter
 except ModuleNotFoundError:
     from ai_edge_litert.interpreter import Interpreter
+
+try:
+    import onnxruntime as ort
+except ImportError:
+    ort = None
 
 
 logger = logging.getLogger(__name__)
@@ -450,18 +456,61 @@ class AudioEventMaintainer(threading.Thread):
         self.detection_publisher.stop()
 
 
+class OnnxYamnetInterpreter:
+    """TFLite-Interpreter compatible wrapper around a YAMNet ONNX model.
+
+    Implements only the subset of the TFLite interpreter API used by
+    AudioTfl, so audio detection also runs on platforms without a TFLite
+    runtime (for example FreeBSD) via onnxruntime.
+    """
+
+    def __init__(self, model_path: str, num_threads: int = 2) -> None:
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = num_threads
+        self.session = ort.InferenceSession(
+            model_path, sess_options=options, providers=["CPUExecutionProvider"]
+        )
+        self.input_name: str = self.session.get_inputs()[0].name
+        self._input: np.ndarray | None = None
+        self._output: np.ndarray | None = None
+
+    def allocate_tensors(self) -> None:
+        pass
+
+    def get_input_details(self) -> list[dict[str, Any]]:
+        return [{"index": 0, "shape": [1, 15600], "dtype": np.float32}]
+
+    def get_output_details(self) -> list[dict[str, Any]]:
+        return [{"index": 0, "shape": [1, 521], "dtype": np.float32}]
+
+    def set_tensor(self, index: int, tensor: np.ndarray) -> None:
+        self._input = np.ascontiguousarray(tensor, dtype=np.float32).reshape(-1)
+
+    def invoke(self) -> None:
+        results = self.session.run(None, {self.input_name: self._input})
+        self._output = np.asarray(results[0], dtype=np.float32).reshape(1, -1)
+
+    def get_tensor(self, index: int) -> np.ndarray:
+        return self._output
+
+
 class AudioTfl:
     def __init__(self, stop_event: threading.Event, num_threads: int = 2) -> None:
         self.stop_event = stop_event
         self.num_threads = num_threads
         self.labels = load_labels("/audio-labelmap.txt", prefill=521)
-        # Suppress TFLite delegate creation messages that bypass Python logging
-        with suppress_stderr_during("tflite_interpreter_init"):
-            self.interpreter = Interpreter(
-                model_path="/cpu_audio_model.tflite",
-                num_threads=self.num_threads,
-            )
-            self.interpreter.allocate_tensors()
+        onnx_model_path = "/cpu_audio_model.onnx"
+        if ort is not None and os.path.exists(onnx_model_path):
+            logger.info("Audio detection backend: onnxruntime (%s)", onnx_model_path)
+            self.interpreter = OnnxYamnetInterpreter(onnx_model_path, num_threads)
+        else:
+            # Suppress TFLite delegate creation messages that bypass Python logging
+            with suppress_stderr_during("tflite_interpreter_init"):
+                self.interpreter = Interpreter(
+                    model_path="/cpu_audio_model.tflite",
+                    num_threads=self.num_threads,
+                )
+                self.interpreter.allocate_tensors()
 
         self.tensor_input_details = self.interpreter.get_input_details()
         self.tensor_output_details = self.interpreter.get_output_details()
