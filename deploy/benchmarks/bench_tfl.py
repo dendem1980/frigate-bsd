@@ -17,7 +17,7 @@ N_USE = min(60, N_FRAMES)
 print(f"frames available: {N_FRAMES}, using {N_USE}", flush=True)
 
 sys.path.insert(0, "/root/frigate-bsd/frigate")
-from frigate.detectors.plugins.cpu_tfl import CpuDetector, CpuDetectorConfig
+from frigate.detectors.plugins.cpu_tfl import CpuTfl, CpuDetectorConfig
 
 cfg_dict = {
     "num_threads": threads,
@@ -34,7 +34,7 @@ cfg_dict = {
 }
 
 t0 = time.perf_counter()
-det = CpuDetector(CpuDetectorConfig(type="cpu", **cfg_dict))
+det = CpuTfl(CpuDetectorConfig(type="cpu", **cfg_dict))
 init_s = time.perf_counter() - t0
 rss_after_load = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
 
