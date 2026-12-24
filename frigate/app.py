@@ -646,7 +646,13 @@ class FrigateApp:
         logger.info("Stopping...")
 
         # used by the docker healthcheck
-        Path("/dev/shm/.frigate-is-stopping").touch()
+        # FreeBSD: /dev/shm is devfs, which does not support creating regular
+        # files (EOPNOTSUPP). The marker is Docker-specific; never let a
+        # failure here abort the shutdown sequence and orphan child processes.
+        try:
+            Path("/dev/shm/.frigate-is-stopping").touch()
+        except OSError:
+            logger.debug("Could not create /dev/shm stopping marker", exc_info=True)
 
         # Cancel any running motion search jobs before setting stop_event
         stop_all_motion_search_jobs()
