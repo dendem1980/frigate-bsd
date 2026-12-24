@@ -43,7 +43,7 @@ if backend == "openvino":
         def __init__(self, *a, **kw):
             super().__init__(*a, **kw)
             try:
-                self.set_property({"CPU": {"THREAD_NUM": threads}})
+                self.set_property("CPU", ("INFERENCE_NUM_THREADS", str(threads)))
             except Exception as e:
                 print("ov set_property failed:", e, flush=True)
     ov.Core = _PatchedCore
