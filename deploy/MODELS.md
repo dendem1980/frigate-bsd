@@ -31,3 +31,8 @@
 
 ## Аудио
 - `yamnet.onnx`, `audio-labelmap.txt` — существующие.
+
+## YOLOv9 v11 static-320 (для OpenVINO; обход бага conv shape-inference)
+- `yolov9{t,s,m,c}-v11-320-static.onnx` — generated из `-dyn.onnx` пакетом onnx 1.24
+  (dims входа pinned [1,3,320,320]). OV 2026.1 не компилирует dynamic-вариант
+  ("Unexpected operation type in Convolution shape inference factory"), static — да.
