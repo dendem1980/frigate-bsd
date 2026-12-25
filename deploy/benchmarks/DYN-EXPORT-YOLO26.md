@@ -52,3 +52,9 @@ dynamic=True, проверить формат выхода против frigate 
 После установки: float32-конверты (dynamic-проба + static-набор 5 размеров).
 Готовые HF tflite (yolo26n_w8a8 int8) отклонены: их же evaluation показывает
 провал AP 0.45->0.11 (quality-gate failed).
+
+## UPDATE 2026-12-25 (позже)
+Раздел "yolo_nas_s - В ПРОЦЕССЕ" ЗАКРЫТ УСПЕХОМ: dynamic-экспорт выполнен
+через ultralytics.models.nas.NAS (не YOLO()), 5/5 размеров, raw [1,84,anchors],
+sanity bus.jpg OK. Детали и полная цепочка sg-зависимостей на FreeBSD:
+см. DYN-EXPORT-NAS.md.
