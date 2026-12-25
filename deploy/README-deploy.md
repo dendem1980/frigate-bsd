@@ -53,7 +53,7 @@ UI: `http://192.168.0.40:8971`.
 | onvif-zeep-async | локальный порт `deploy/ports/net/py-onvif-zeep-async` (fallback из `jail_deps_install.sh`) |
 | transformers | локальный порт `deploy/ports/misc/py-transformers` (отдельный репозиторий: https://github.com/dendem1980/transformers-freebsd) |
 | faster-whisper | локальный порт `deploy/ports/audio/py-faster-whisper` (compat-слой на openai-whisper; отдельный репозиторий: https://github.com/dendem1980/faster-whisper-freebsd) |
-| ncnn | системный пакет/сборка из `frigate-vulkan` (без wheel в venv); прод-детектор: `ncnn-rs` (нативный Rust-порт, модуль `frigate_ncnn_py` из `/root/ncnn-rust`, type `ncnn-rs` в config.yaml) |
+| ncnn | системный пакет/сборка из `frigate-vulkan` (без wheel в venv); прод-детектор: `ncnn-rs` (нативный Rust-порт, https://github.com/dendem1980/ncnn-rs , разворачивается из `/root/ncnn-rust`, модуль `frigate_ncnn_py`, type `ncnn-rs` в config.yaml) |
 | sherpa_onnx | системный порт/pkg `py312-sherpa-onnx` (без stub) |
 | onnxruntime, librosa, soundfile, starlette-context, regex, filelock, matplotlib, pygments, markdown-it-py, httpx, attrs, isodate, lxml, platformdirs, requests-toolbelt, requests-file, packaging, tqdm, huggingface-hub, tokenizers, safetensors, accelerate | pkg |
 | tflite_runtime, ai_edge_litert | заглушки (ленивые импорты, не нужны для ncnn-пути); реальный fallback-путь: pkg `py312-ai-edge-litert` |
