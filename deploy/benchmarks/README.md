@@ -349,6 +349,195 @@ Campaign totals: 432 runs (main 9 videos x 5 configs x 3 threads x 2 hosts =
 270; small 2 configs x 3 threads x 9 videos = 54; YOLO26 4 configs x 3
 threads x 9 videos = 108).
 
+## ncnn runtimes: ncnn-rs vs python wheel + YOLO26 320 export
+
+### ncnn-rs bench (frigate_ncnn_py.Detector, prod model yolov9t-640.ncnn, COCO-80, 640x640)
+
+Bench via the same frigate venv module production uses (`bench_ncnn.py`):
+`Detector(param, 640, 640, use_fp16, device=None, "float", num_threads)` +
+`detect_raw([3,640,640] float32 /255)`; NMS/top-20 postprocessing happens
+inside the Rust crate (returns [N,6]: class_id, score, normalized xyxy).
+`device=None` selects the highest-score GPU, so the default path is Vulkan
+(VEGA20); a true CPU baseline requires `NCNN_FORCE_CPU=1`. Note: the Rust
+destructors segfault at interpreter shutdown after results are printed; the
+bench exits hard with `os._exit(0)`.
+
+Matrix on `.9` (Xeon E5-2680 v4 + Vega 20), 9 videos x 90 frames, 82 runs
+(`matrix9_ncnn_vk.sh` -> `matrix9_ncnn_vk_results.jsonl`):
+
+| runtime | precision | threads | fps mean | ms_mean | RSS peak MB | det/frame | conf mean/max |
+|---|---|---|---|---|---|---|---|
+| ncnn-rs Vulkan VEGA20 | fp32 | 1 | 32.4 | 30.8 | 1126 | 4.6 | 0.578 / 0.951 |
+| ncnn-rs Vulkan VEGA20 | fp32 | 4 | 28.6 | 35.0 | 1127 | 4.6 | 0.578 / 0.951 |
+| ncnn-rs Vulkan VEGA20 | fp32 | 6 | 25.6 | 39.1 | 1127 | 4.6 | 0.578 / 0.951 |
+| ncnn-rs Vulkan VEGA20 | fp16 | 1 | **35.9** | 28.2 | 1124 | 4.7 | 0.622 / 0.949 |
+| ncnn-rs Vulkan VEGA20 | fp16 | 4 | 35.1 | 28.6 | 1124 | 4.7 | 0.622 / 0.949 |
+| ncnn-rs Vulkan VEGA20 | fp16 | 6 | 32.2 | 31.1 | 1125 | 4.7 | 0.622 / 0.949 |
+| ncnn-rs CPU (NCNN_FORCE_CPU=1) | fp32 | 1 | 6.2 | 160.9 | 1108 | 4.6 | 0.578 / 0.951 |
+| ncnn-rs CPU (NCNN_FORCE_CPU=1) | fp32 | 4 | 12.7 | 78.9 | 1122 | 4.6 | 0.578 / 0.951 |
+| ncnn-rs CPU (NCNN_FORCE_CPU=1) | fp32 | 6 | 12.6 | 79.5 | 1116 | 4.6 | 0.578 / 0.951 |
+| ncnn-rs llvmpipe (smoke) | fp32 | 1 | 3.5 | 289.4 | 731 | 4.4 | 0.813 / 0.917 |
+
+Findings:
+
+1. **Vulkan degrades with threads** (32.4 -> 28.6 -> 25.6 fps fp32): the GPU
+   path wants `num_threads=1`; raising threads buys nothing and costs ~20%.
+   (An earlier bench run in this file showed flat ~31 fps across threads;
+   that run predates this matrix and was also on the Vulkan path.)
+2. **CPU scales t1 -> t4 then plateaus** (6.2 -> 12.7 -> 12.6 fps): classic
+   OMP behavior for the conv kernels on this CPU.
+3. **fp16 gives +10% on Vulkan** (35.9 vs 32.4 at t1) with a small numerical
+   drift in detections (conf_mean 0.622 vs 0.578).
+4. **llvmpipe is unusable** (3.5 fps, ~10x slower than the real GPU); never
+   select it, use `NCNN_FORCE_CPU=1` for a clean CPU baseline instead.
+5. RSS peak ~1.1 GB for all 640x640 benches is dominated by the in-memory
+   frame tensor (90 frames float32 NCHW = 442 MB) plus workspace, not by the
+   model (init RSS ~165 MB vs ~100 MB python baseline). For 320x320 benches
+   peak RSS is ~350 MB under the same accounting.
+6. Accuracy on traffic footage is plausible (dashboard -> car x394 + bus x4,
+   conf up to 0.95), consistent with YOLO26n on the same clip.
+
+**Production note:** `/etc/rc.d/frigate` on `.9` used to export
+`NCNN_FORCE_CPU=1`, which forced the CPU path at ~6 fps even though the
+Vega 20 was available. Removed 2026-12-25; production now runs the Vulkan
+path (see the postprocessing fix section below for the current numbers).
+
+### ncnn python wheel vs ncnn-rs (comparison, `.9`, 50 frames x 9 videos)
+
+The old `ncnn` plugin path (python wheel 1.0.20261129, same ncnn C++
+backend) was benched with the same frames/model via `bench_ncnn_py.py`
+(frigate `post_process_yolo`, per-frame extractor like the plugin;
+`matrix9_ncnnpy.sh` -> `matrix9_ncnnpy_results.jsonl`):
+
+| config | ncnn-py fps | ncnn-py crashes | ncnn-rs fps | ncnn-rs crashes |
+|---|---|---|---|---|
+| Vulkan fp32 t1 | 54.2 (4/9 runs) | 5/9 | 32.4 (9/9) | 0/9 |
+| Vulkan fp16 t1 | 59.2 (4/9 runs) | 5/9 | 35.9 (9/9) | 0/9 |
+| CPU fp32 t1 | 6.9 (6/9 runs) | 3/9 | 6.2 (9/9) | 0/9 |
+| CPU fp32 t4 | 15.2 (8/9 runs) | 1/9 | 12.7 (9/9) | 0/9 |
+
+1. **The wheel is fast but unreliable: 14/36 runs (39%) died with SIGSEGV**
+   inside extract at random frames, on both Vulkan and CPU, with per-frame
+   and reused extractors. This is the documented wheel bug (heap corruption
+   in extract; see the ncnn-rs README "Known ncnn bugs on FreeBSD", verified
+   against this exact wheel version); the frigate ncnn plugin inherits it
+   because it creates an extractor per frame.
+2. OMP workarounds do not help: the full production env set
+   (`OMP_NUM_THREADS=1 KMP_AFFINITY=disabled OMP_PROC_BIND=false`) still
+   segfaults. The lazy-import fix (commit 256fbb41f, deferring the wheel
+   import to avoid the forkserver `OMP: Error #13` abort) addresses a
+   different, already-fixed crash and does not apply here (the bench has no
+   forkserver).
+3. On completed runs the wheel is ~1.7x faster on Vulkan (52-55 vs 32-33 fps
+   on the same videos). The earlier guess "likely the newer ncnn build" is
+   disproven: the wheel and the Rust crate build from the same ncnn source
+   (tag 20260526). The real cause was a per-element FFI loop in the Rust
+   postprocessing, fixed since (next section); CPU is at parity (same
+   backend, python postprocessing overhead is small next to ~145 ms
+   inference).
+4. ncnn-rs completed 136+ runs across both backends with zero crashes
+   (`destroy_gpu_instance()` teardown fix + native build stability).
+   Verdict: ncnn-rs is the production runtime; the wheel is not usable for
+   sustained detection despite the better peak numbers.
+
+### ncnn-rs postprocessing fixes: from_mat FFI loop (v2) and fused scan (v3)
+
+The 1.7x gap from the table above was not the ncnn version. Root cause:
+`Predictions::from_mat` read the output Mat with `mat.get_f32()` per element
+(4-6 FFI calls per value, ~4.2M calls per frame). A bulk `F32Layout` read
+(one FFI call per row) raised the mean from 30.4 to 47.8 fps fp32 (+57%) on
+the 9-video matrix with bit-identical detections; installed to production
+2026-12-25 as v2 (`frigate_ncnn_py.abi3.so`).
+
+Follow-up v3: fused `post_process_mat_yolo` scans the output Mat directly
+instead of materializing the intermediate predictions matrix (bit-identical
+to the matrix path, covered by parity tests in the crate), plus pyo3 bridge
+micro-opts (dtype dispatch, flat output array). Interleaved A/B, v2 vs v3,
+same 9 videos x 90 frames:
+
+| metric | v2 fps mean | v3 fps mean | delta |
+|---|---|---|---|
+| fp32 | 44.1 | 49.4 | +12.1% |
+| fp16 | 49.1 | 57.5 | +17.1% |
+
+fp32 detections are bit-identical on all 9 videos (dashboard 1798/1798);
+fp16 differs by 1-6 detections from fp16 GPU nondeterminism (kitti 553 vs
+559, People-counting 188 vs 187), not a regression.
+
+Extractor reuse was tried and reverted: ncnn's `Extractor::extract` only
+runs the forward pass when the requested output blob is empty
+(`blob_mats[output].dims == 0`, net.cpp), so a reused extractor returns the
+stale warmup output forever (verified: frozen output checksum, zero
+detections). The C API exposes no reset (`Extractor::clear` is C++ only) in
+ncnn 20260526 or 20261020, so the detector creates a fresh extractor per
+frame, like the python plugin and the wheel.
+
+v3 is at wheel parity on fp32 (dashboard 52.4 vs 53.6 fps; mean 49.4 vs
+~52-54) and faster than the wheel on fp16, without the wheel's 39% SIGSEGV
+failure rate. Installed to production 2026-12-25 (previous .so kept as
+backup). The remaining ~4 fps gap to the wheel is per-frame extractor
+creation (unavoidable due to the output caching above) plus Rust NMS vs cv2
+NMS.
+
+### YOLO26 320x320 and dynamic exports (resolved on `.9`, Dec 2026)
+
+The old blocker ("torch unavailable on FreeBSD") is gone: `.9` has torch
+2.15.0a0 from the `py312-pytorch` port, and ultralytics 8.4.255 installs
+with `--no-deps`. FreeBSD workarounds needed:
+
+- torchvision is not required for YOLO/ONNX export (only SAM/classify use
+  it), but `ultralytics/utils/__init__.py` reads its version metadata at
+  import time; a stub `torchvision-0.30.0.dist-info/METADATA` (the pair for
+  torch 2.15) satisfies it.
+- `get_user_config_dir` raises `ValueError: Unsupported operating system:
+  FreeBSD`; the `YOLO_CONFIG_DIR` env var is checked first and bypasses it.
+- A separate `--system-site-packages` venv (`/tmp/opencode/exportvenv`) runs
+  the exporter against the system numpy 2.4.6 + torch + `py312-onnx` 1.24.0
+  port; the frigate venv (numpy 1.26.4 pin, production) stays untouched.
+- Ultralytics' `onnx` AutoUpdate tries to build onnx from source on FreeBSD
+  (no wheel); kill it and `pkg install py312-onnx` instead (visible to venvs
+  via system-site-packages).
+
+Exports produced (all in `/tmp/opencode/bench9/models*/`):
+
+| model | file | input | output | notes |
+|---|---|---|---|---|
+| YOLO26 n/s fixed 320 | `models320/yolo26{n,s}-320.onnx` | `images [1,3,320,320]` f32 | `output0 [1,1000,6]` | e2e (`nms=False`): pixel xyxy + sigmoid score + cls, no NMS |
+| YOLO26 n/s dynamic | `models_dyn/yolo26{n,s}-dyn.onnx` | `images [batch,3,H,W]` f32 | `output0 [1,1000,6]` | `dynamic=True`, imgsz=640 sample; works at 320 and 640 |
+| YOLO26 n/s dynamic fp16 | `models_dyn/yolo26{n,s}-dyn-fp16.onnx` | f32 IO, fp16 weights | same | see conversion note below |
+| YOLO_NAS s fixed 320 | `/tmp/yolo_nas_s_320.onnx` | `input [1,3,320,320]` **uint8** | `graph2_flat_predictions (20,7)` | `[0,x1,y1,x2,y2,score,cls]`, top-20 e2e, no NMS; graph normalizes uint8 internally |
+| YOLO_NAS s dynamic | `models_dyn/yolo_nas_s-dyn.onnx` | `[batch,3,H,W]` uint8 | `(20,7)` | graph surgery on the fixed export; 320 only |
+
+Validation: dashboard frame 0 gives 13 detections >0.4 for YOLO26-320 (top
+car conf 0.785) and 20 top-20 NAS detections (car 0.86-0.94), boxes agree
+across models. Dynamic YOLO26 at 640 t1 runs 9.28 fps vs 9.4 for the fixed
+640 export (parity).
+
+FP16 conversion note: onnxconverter-common 1.16.0 leaves fp32 islands (Cast /
+Unsqueeze / Slice chains in the e2e head) next to fp16 constants, producing
+mixed-type Add/Sub nodes that ORT rejects at load. Fix: manual type
+propagation (shape inference does not type intermediate values on dynamic
+dims) plus `Cast(fp32->fp16)` insertion on mixed edges, topologically
+ordered; float32 IO is preserved (`keep_io_types=True`), matching the fp16
+models used in earlier matrices. Works for YOLO26 n/s. Blocked for YOLO_NAS:
+ORT CPU has no fp16 kernels for Gather/Conv and the unification pass does not
+converge on the 48 MB graph, so NAS runs fp32 only.
+
+YOLO_NAS limitations: `yolo_nas_s.pt` cannot be loaded on `.9` (the pickle
+references 11 `super_gradients` modules from the original DecAiAI checkpoint;
+`pip install super-gradients` drags in torchvision, which has no FreeBSD
+build). The dynamic NAS model comes from input-dim surgery on the fixed
+export: 320 works (bit-identical detections), 640 fails because the head
+bakes a 320-specific reshape constant (`{1,80,10,10} -> {1,80,100}`). A true
+640 NAS export requires the original Linux + super_gradients pipeline.
+`yolo11n_320.onnx` also exists in the jail 109 `/tmp` on `.15` (not part of
+these matrices).
+
+Dynamic matrix (`matrix9_dyn.sh`, results `matrix9_dyn_results.jsonl`):
+YOLO26 n/s dyn x {fp32, fp16} x {320, 640} x {t1, t4, t6} x 9 videos (216
+runs) + YOLO_NAS s dyn fp32 @320 (27 runs). Results table: pending.
+
+
 ## Files
 
 - `bench_onnx.py` / `bench_tfl.py` — v1 benches (single clip, 640x640)
@@ -356,6 +545,20 @@ threads x 9 videos = 108).
   init/peak, accuracy stats, mobiledet SSD decode, /255 normalization)
 - `bench_yolo26.py` — YOLO26 end-to-end bench (sigmoid logits + normalized
   cx,cy,w,h boxes, no NMS)
+- `bench_ncnn.py` — ncnn-rs Detector bench (Vulkan/CPU/llvmpipe via env)
+- `bench_ncnn_py.py` / `diag_ncnn_py.py` — ncnn python-wheel bench (frigate
+  plugin path) + segfault-phase diagnostic
+- `bench_dyn.py` — dynamic e2e ONNX bench (YOLO26 6ch / YOLO_NAS 7ch decode,
+  uint8-IO auto-detect)
+- `export320.py` / `export320_e2e.py` / `export_dyn.py` — ultralytics ONNX
+  exports on `.9` (fixed 320, e2e `nms=False`, dynamic)
+- `convert_fp16_dyn4.py` — fp16 conversion with type-unification pass
+  (mixed-type Cast repair for dynamic e2e graphs)
+- `make_dyn_nas.py` — YOLO_NAS dynamic input-dim graph surgery
+- `matrix9_ncnn_vk.sh` / `matrix9_ncnnpy.sh` / `matrix9_dyn.sh` — ncnn-rs,
+  ncnn-wheel and dynamic-model matrix runners
+- `probe_yolo26_320.py` / `probe_yolo_nas.py` / `probe_dyn_nas.py` — output
+  contract probes (channel scales, parity, dynamic-shape limits)
 - `extract_frames320.py` / `extract_frames640.py` / `extract_animals.py` —
   calibration frame extraction (letterbox, raw uint8 RGB)
 - `matrix9.sh` / `matrix15.sh` (+ `*_anim.sh`) — campaign matrix runners for
