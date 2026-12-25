@@ -46,3 +46,23 @@ cpu_tfl.py и edgetpu_tfl.py вызывают его без диспетча п�
 4. Отказаться от tflite, жить на ONNX-наборе (уже работает в frigate).
 Конверсия YOLO ONNX->TF потребовала бы onnx2tf (pip, тяжёлые deps) + rebuild;
 ultralytics TF-экспорт не поддерживает.
+
+## КОРРЕКТИРОВКА (после проверки памяти и jail)
+Зачем вообще собирали TF 2.21 на .9: задача "tflite-набор" = конверсия
+YOLO ONNX -> TF -> TFLite (onnx2tf требует TF). Раннее решение "сборка TF
+из ports на .9, т.к. нет PyPI FreeBSD wheels" было принято БЕЗ проверки,
+что стек уже существует в jail 109 (.15):
+- jail: py312-tensorflow-2.21.0_4 (pkg) + system TF 2.21.0 (установлен
+  ~20 дек), onnx2tf 1.28.8 + tf_keras + onnx_graphsurgeon + sng4onnx (pip);
+- рецепт конвертации 12-24 (memory 1190/1193): python3 -m onnx2tf -i X.onnx
+  -o ./out в jail + патч allow_pickle + свой calibration npy;
+- артефакты yolov9t-320 (saved_model + fp32/fp16/w8/i8 tflite) живы в
+  /tmp/conv9/out/ (.15 jail).
+Итог: bazel-сборка на .9 была ИЗБЫТОЧНА для самой конвертации (можно было
+конвертировать в jail по готовому рецепту). Ценность сборки .9 сейчас:
+(1) empirical-ответ dynamic=None H/W -> SEGFAULT конвертера (статический
+набор - единственный путь); (2) второй конверсионный узел на 28 ядрах;
+(3) воспроизводимый ports-рецепт.
+Напоминание: frigate tflite-runtime РАБОТАЛ всегда (cpu_tfl + ai-edge-litert,
+ssdlite_mobiledet забенчмаркан в frigate на .15: RESULTS-CPU-TFL.md) - TF
+для рантайма frigate никогда не требовался, только для конвертера.
