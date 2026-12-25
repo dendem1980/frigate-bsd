@@ -125,3 +125,37 @@ yolo11n_q8 @ 352x288, 4 потока -> ~35 fps, RSS ~182 МБ, нулевое �
   (vs yolov9t-640-ov live сейчас); @448x256 t4 = 37 fps. Оба варианта
   быстрее текущего openvino yolov9t-640.
 - Фригейт после прогона: поднят (pid 72596), UI :8971 = 200.
+
+## TFLite (XNNPACK) vs ONNX (ORT) на .15 (Ivy Bridge, без AVX2) - 26 дек
+Протокол: frigate остановлен, тот же харнес-протокол (60 кадров, warm 3),
+ORT vs ai-edge-litert 2.5.0 fp32, sanity-сверка детекций на bus.jpg.
+
+### Конверсия yolo26n: onnxslim - ОБЯЗАТЕЛЕН
+Прямой onnx2tf yolo26n.onnx ПАДАЕТ (rc=1): attention-блок yolo26
+(wa/model.10/m/m.0/attn/Reshape) - onnx2tf неверно трактует динамический
+Reshape: "Cannot reshape 25344 elements to [1,2,128,1408]".
+Рецепт: onnx.load(pinned) -> onnxslim.slim() (константит Shape/Gather/Reshape
+при фикс. dims) -> onnx2tf. После этого rc=0 для всех размеров, tflite
+БИТ-В-БИТ эквивалентен ONNX (детекции идентичны на 3 размерах,
+max|diff| сырых выходов < 0.001). onnxslim ставится pip (pure python).
+
+### Бенчи .15 (fps, fp32; ORT = dynamic yolo26n.onnx / static v9t)
+| модель | размер | t1 ORT | t1 TFL | t4 ORT | t4 TFL | RSS ORT | RSS TFL |
+|---|---|---|---|---|---|---|---|
+| yolov9t-320 | 320x320 | 13.9 | 13.0 | 33.0 | 43.6 | 168-175 | 137-140 |
+| yolo26n | 352x288 | 16.3 | 15.0 | 50.1 | 50.8 | 171-182 | 142-144 |
+| yolo26n | 448x256 | 14.3 | 13.0 | 46.8 | 44.5 | 189-194 | 149 |
+| yolo26n | 320x320 | 16.1 | 15.1 | 51.7 | 51.1 | 198-202 | 149-150 |
+
+### Вывод
+- На .9 (AVX2) tflite fp32 XNNPACK давал +38% t4. На .15 (Ivy Bridge)
+  ВЫГОДА НЕ ПОВТОРИТСЯ для yolo26n: t4 паритет (50.8 vs 50.1 / 51.1 vs
+  51.7 / 44.5 vs 46.8), t1 ORT быстрее на 5-10%.
+- Единственный t4-выигрыш: yolov9t-320 (+32%, 43.6 vs 33.0) - но
+  абсолюти yolo26n-dyn выше (50+ fps t4), так что лидером остаётся ONNX.
+- Реальное преимущество tflite на .15: ПАМЯТЬ (RSS 137-150 vs 168-202 МБ,
+  -20-25%).
+- Итог: для frigate на .15 оптимален yolo26n-dyn ONNX (ORT). Плагин
+  детектора 'tflite' (коммит faf5aba) - рабочий аддитивный бонус:
+  type: tflite + model_type: yolo-generic, поддержка SSD 4-output;
+  вход NHWC uint8 -> авто-адаптация dtype/quantization/layout.
