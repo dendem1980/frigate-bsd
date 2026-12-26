@@ -1637,9 +1637,12 @@ def calculate_shm_requirements(config) -> dict:
         storage_stats = None
         mount_type = ""
 
-    if storage_stats is None or mount_type == "devfs":
+    if storage_stats is None or mount_type == "devfs" or storage_stats.total <= 0:
         # FreeBSD has no tmpfs: /dev/shm is either missing or a devfs
         # directory whose statvfs reports 1 KiB instead of real capacity.
+        # Inside a jail /dev/shm can exist as an empty devfs directory that
+        # disk_usage reports with total=0 and a non-devfs fstype, so treat
+        # any non-positive total as unavailable.
         # shm_open allocates kernel objects bounded by RAM, so budget the
         # frame pool from physical memory instead.
         storage_stats = psutil.virtual_memory()
