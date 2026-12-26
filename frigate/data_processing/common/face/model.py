@@ -16,6 +16,71 @@ from frigate.log import redirect_output_to_logger
 logger = logging.getLogger(__name__)
 
 
+class YuNetFacemark:
+    """cv2.face.Facemark-compatible landmark detector backed by YuNet.
+
+    The opencv build in the FreeBSD ports tree does not include
+    opencv-contrib (no cv2.face.createFacemarkLBF). YuNet, already used
+    for face detection, returns 5 landmarks including both eyes - enough
+    for the eye-centroid alignment performed by align_face().
+    """
+
+    def __init__(self, model_path: str, score_threshold: float = 0.5):
+        import threading
+
+        self._lock = threading.Lock()
+        self._detector = cv2.FaceDetectorYN.create(
+            model_path,
+            "",
+            (320, 320),
+            score_threshold,
+            0.3,
+            5000,
+        )
+
+    @staticmethod
+    def __fallback_landmarks(height: int, width: int) -> np.ndarray:
+        # assume a face fills the crop: eyes ~38% down, ~32%/68% across
+        lm = np.zeros((68, 2), dtype=np.float64)
+        eye_y = height * 0.38
+        lm[36:42] = (width * 0.32, eye_y)
+        lm[42:48] = (width * 0.68, eye_y)
+        return lm
+
+    def fit(self, image: np.ndarray, bboxes: np.ndarray):
+        """Mimics cv2.face.FacemarkLBF.fit: returns (retval, [ (N, 68, 2) ])."""
+        if image.ndim == 2:
+            # YuNet expects 3-channel BGR; align_face passes grayscale
+            image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+        height, width = image.shape[:2]
+        pad = max(int(max(height, width) * 0.15), 4)
+        padded = cv2.copyMakeBorder(
+            image, pad, pad, pad, pad, cv2.BORDER_REPLICATE
+        )
+        self._detector.setInputSize((padded.shape[1], padded.shape[0]))
+        with self._lock:
+            _, faces = self._detector.detect(padded)
+
+        landmarks = []
+        for _ in bboxes:
+            lm = self.__fallback_landmarks(height, width)
+            if faces is not None and len(faces):
+                # YuNet landmark order: right eye, left eye, nose, mouth corners
+                face = faces[0]
+                p1 = (float(face[4]) - pad, float(face[5]) - pad)
+                p2 = (float(face[6]) - pad, float(face[7]) - pad)
+                eye_img_left, eye_img_right = (
+                    (p1, p2) if p1[0] <= p2[0] else (p2, p1)
+                )
+                # iBUG 68-point order: 36-41 = subject's right eye, which
+                # appears on the LEFT of an unmirrored image
+                lm[36:42] = eye_img_left
+                lm[42:48] = eye_img_right
+            landmarks.append(lm)
+
+        return 1, [np.stack(landmarks)]
+
+
 class FaceRecognizer(ABC):
     """Face recognition runner."""
 
@@ -42,10 +107,19 @@ class FaceRecognizer(ABC):
     def init_landmark_detector(self) -> None:
         landmark_model = os.path.join(MODEL_CACHE_DIR, "facedet/landmarkdet.yaml")
 
-        if os.path.exists(landmark_model):
+        if hasattr(cv2, "face") and os.path.exists(landmark_model):
             landmark_detector = cv2.face.createFacemarkLBF()
             landmark_detector.loadModel(landmark_model)
             self.landmark_detector = landmark_detector
+            return
+
+        # opencv-contrib (cv2.face) is unavailable in this build; fall back
+        # to YuNet 5-point landmarks for eye-centroid alignment
+        yunet_model = os.path.join(MODEL_CACHE_DIR, "facedet/facedet.onnx")
+        if os.path.exists(yunet_model):
+            self.landmark_detector = YuNetFacemark(yunet_model)
+        else:
+            logger.warning("No landmark detector available; face alignment disabled")
 
     def align_face(
         self,
