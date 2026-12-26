@@ -171,3 +171,34 @@ max|diff| сырых выходов < 0.001). onnxslim ставится pip (pur
 **Live-выбор: 704x576** (полное разрешение камеры .113, без stretch): t4 14.6 fps = 3x потока
 5 fps. В live frigate (13:04): detect 5.4 fps при cam 5.1, skipped 0.0, inf ~100 ms/кадр,
 новые person-события flowing. 512x288 - запасной вариант при нехватке CPU.
+
+## INT8-вердикт на .15 (Ivy Bridge, без AVX2/VNNI) - 26 дек
+
+Калибровка: 350 реальных кадров камеры .113 (дневные+ночные записи frigate с .9,
+/media/frigate/recordings). Модели: yolo26n pinned 704x576 (ORT) и slim 352x288 (TFLite).
+
+### Точность (sanity против float32)
+| вариант | bus.jpg det | расхождение | вердикт |
+|---|---|---|---|
+| ORT static INT8 QDQ (активации, калибровка 350 кадров) | 50 -> **0** | скоры умерли | **БРАК** |
+| TFLite full/integer int8 (-oiqt, 100 кадров NHWC) | 43 -> **0** | скоры умерли | **БРАК** |
+| ORT dynamic-range (только веса) | 50 -> 50 (100%) | score maxdiff 0.40, det-shift 3/40 кадров | ок |
+| TFLite dynamic-range (только веса) | 43 -> 42 (98%) | box maxdiff 6.4px | ок |
+
+Вывод по точности: full-int8 (квантованные активации) убивает yolo26n - attention-блоки
+и/или узкая калибровка (пустая дорога). Weights-only (dynamic range) безопасен.
+
+### Скорость (fps; frigate остановлен, 60 кадров, warm 3)
+| модель | t1 f32 | t1 int8 | t4 f32 | t4 int8 | RSS f32/int8 MB |
+|---|---|---|---|---|---|
+| ORT y26n 704x576 | 4.0 | 3.0 (-26%) | 13.2 | 8.1 (-39%) | 255-266 / 266-267 |
+| TFLite y26n 352x288 | 14.9 | 12.6 (-15%) | 50.8 | 38.1 (-25%) | 150-155 / 155 |
+
+**INT8 на .15 НЕ даёт выигрыша ни в скорости, ни в памяти** - у E5-2620 v2 нет
+VNNI/AVX2-int8 инструкций, квантование только добавляет overhead.
+Prod-конфиг остаётся: **yolo26n-dyn ONNX float32 704x576 (ORT, CPU)**.
+INT8-артефакты сохранены в jail /tmp/int8/ (пригодятся на железе с VNNI).
+
+Рецепты (jail): /tmp/opencode/int8_quantize3.sh (ORT static), tfl_int8_retry2.sh
+(TFLite -oiqt; ВАЖНО: calib npy в NHWC [N,H,W,3], onnx2tf всегда тянет
+calibration_image_sample_data npy из GitHub - кладётся файл в cwd заранее).
