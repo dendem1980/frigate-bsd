@@ -352,7 +352,9 @@ class OpenVINOModelRunner(BaseModelRunner):
             try:
                 input_shape = self.compiled_model.inputs[0].get_shape()
                 input_element_type = self.compiled_model.inputs[0].get_element_type()
-                self.input_tensor = ov.Tensor(input_element_type, input_shape)
+                self.input_tensor = ov.Tensor(
+                    np.zeros(input_shape, dtype=input_element_type.to_dtype())
+                )
             except RuntimeError:
                 # model is complex and has dynamic shape
                 pass
@@ -449,8 +451,7 @@ class OpenVINOModelRunner(BaseModelRunner):
                         )
                         input_data = input_data.astype(expected_dtype)
 
-                    input_tensor = ov.Tensor(input_element_type, input_data.shape)
-                    np.copyto(input_tensor.data, input_data)
+                    input_tensor = ov.Tensor(input_data)
 
                     # Set the input tensor for the specific port index
                     self.infer_request.set_input_tensor(input_index, input_tensor)
