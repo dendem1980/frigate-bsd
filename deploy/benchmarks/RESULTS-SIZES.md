@@ -159,3 +159,15 @@ max|diff| сырых выходов < 0.001). onnxslim ставится pip (pur
   детектора 'tflite' (коммит faf5aba) - рабочий аддитивный бонус:
   type: tflite + model_type: yolo-generic, поддержка SSD 4-output;
   вход NHWC uint8 -> авто-адаптация dtype/quantization/layout.
+
+## yolo26n-dyn крупные размеры на .15 (ORT t1/t4, frigate остановлен, 26 дек 12:43)
+
+| размер | t1 fps | t4 fps | ms_mean t4 | RSS t4 MB |
+|---|---|---|---|---|
+| 704x576 | 4.0 | 14.6 | 68.7 | 229 |
+| 512x288 | 11.2 | 37.3 | 26.8 | 233 |
+| 352x288 | 16.3 | 52.9 | 18.9 | 242 |
+
+**Live-выбор: 704x576** (полное разрешение камеры .113, без stretch): t4 14.6 fps = 3x потока
+5 fps. В live frigate (13:04): detect 5.4 fps при cam 5.1, skipped 0.0, inf ~100 ms/кадр,
+новые person-события flowing. 512x288 - запасной вариант при нехватке CPU.
