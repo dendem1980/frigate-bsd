@@ -1,0 +1,5 @@
+TIMESTAMP = 1798015431
+SHA256 (e35aed18fea2e2d25d98352e5a5bd357c170bd4d.tar.gz) = 4e0a49c767104438e5eebd638fe814c9c5776f5173a27684ed4ecb401173872d
+SIZE (e35aed18fea2e2d25d98352e5a5bd357c170bd4d.tar.gz) = 3014719
+SHA256 (tensorflow-lite-2.16.1-src.tar.gz) = 7ea27691cc7c5c94b8251d2eb5dc294e496f4875ae1bc82a6d17889af991de68
+SIZE (tensorflow-lite-2.16.1-src.tar.gz) = 22625364

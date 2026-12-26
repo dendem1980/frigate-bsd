@@ -1,0 +1,35 @@
+libedgetpu is the user-space driver library for Google Coral EdgeTPU devices
+(M.2 / USB accelerators based on the Edge TPU ASIC).  It provides the
+edgetpu:: C++ API and the edgetpu_c.h C API on top of libusb, and ships the
+TFLite delegate plugin (edgetpu_delegate) used by TensorFlow Lite to offload
+supported operations to the EdgeTPU.
+
+This is a native FreeBSD build of the upstream library
+(https://github.com/google-coral/libedgetpu, commit e35aed18 "Add support for
+TF 2.16.1").  FreeBSD-specific adaptations:
+
+- built with the base clang/libc++ toolchain (the pkg abseil and flatbuffers
+  libraries use the libc++ ABI); the upstream linker version script, which
+  intentionally exports operator new/delete, is linked with bfd because lld
+  rejects weak operator symbols from libc++.so;
+- system flatbuffers (pkg) is used; the TensorFlow schema_generated.h bundled
+  in the TF source subset is regenerated at build time with the system flatc;
+- the Linux-only MAP_LOCKED mmap flag and the linux/ioctl.h includes are
+  guarded for FreeBSD; libusb comes from the base system;
+- firmware blobs are embedded with a small Python generator instead of xxd(1),
+  which is not part of the base system.
+
+The library requires the Coral device to be visible through libusb and, for
+the direct (zero-copy) path, an /dev/apex* device node provided by the apex
+kernel driver, which is not part of the FreeBSD base system.  Without the
+kernel driver the throttled (libusb-only) path is the only functional one.
+
+Only the "direct" build variant is installed (libedgetpu.so.1); the upstream
+"throttled" variant is not packaged.
+
+The TensorFlow Lite sources used at build time are a subset of the official
+TensorFlow v2.16.1 release archive (tensorflow/lite/** only); see
+https://github.com/dendem1980/libedgetpu-freebsd for the derivation and
+checksums of both distfiles.
+
+Website:  https://coral.ai/docs/edgetpu/

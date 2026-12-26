@@ -1,0 +1,4 @@
+include/edgetpu.h
+include/edgetpu_c.h
+lib/libedgetpu.so.1.0
+lib/libedgetpu.so.1
