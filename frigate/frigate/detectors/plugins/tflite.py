@@ -13,7 +13,7 @@ from ..detector_utils import tflite_detect_raw, tflite_init
 try:
     from tflite_runtime.interpreter import Interpreter
 except ModuleNotFoundError:
-    from ai_edge_litert import interpreter
+    from ai_edge_litert.interpreter import Interpreter
 
 
 logger = logging.getLogger(__name__)
@@ -101,14 +101,17 @@ class TfliteCpu(DetectionApi):
                 ).astype(self.model_input_dtype)
             # scale == 0: model expects raw uint8 0..255, pass through
 
-        # layout: model wants NCHW [1,3,H,W] while pipeline gives NHWC [1,H,W,3]
-        if (
-            len(self.model_input_shape) == 4
-            and self.model_input_shape[1] == 3
-            and x.ndim == 4
-            and x.shape[3] == 3
-        ):
+        # layout adaptation: pipeline may hand NCHW (input_tensor: nchw) or
+        # NHWC frames; the model wants whichever its input details say.
+        # For H,W > 3 the channel axis uniquely identifies the layout.
+        model_nchw = len(self.model_input_shape) == 4 and self.model_input_shape[1] == 3
+        model_nhwc = len(self.model_input_shape) == 4 and self.model_input_shape[3] == 3
+        x_nchw = x.ndim == 4 and x.shape[1] == 3 and x.shape[3] != 3
+        x_nhwc = x.ndim == 4 and x.shape[3] == 3 and x.shape[1] != 3
+        if model_nchw and x_nhwc:
             x = np.transpose(x, (0, 3, 1, 2))
+        elif model_nhwc and x_nchw:
+            x = np.transpose(x, (0, 2, 3, 1))
         return np.ascontiguousarray(x)
 
     def detect_raw(self, tensor_input: np.ndarray):
