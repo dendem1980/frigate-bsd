@@ -1638,6 +1638,10 @@ def calculate_shm_requirements(config) -> dict:
         used_mb = round(storage_stats.used / pow(2, 20), 1)
         free_mb = round(storage_stats.free / pow(2, 20), 1)
         mount_type = get_fs_type("/dev/shm")
+        if total_mb <= 0:
+            # /dev/shm exists but is an empty devfs directory (jail):
+            # no real filesystem behind it -> size from RAM like bare FreeBSD.
+            raise OSError("/dev/shm reports 0 bytes")
     except (FileNotFoundError, OSError):
         # FreeBSD: /dev/shm does not exist. POSIX shared memory (shm_open)
         # is kernel-managed and RAM-backed there, so size the frame buffers
