@@ -9,15 +9,15 @@ audio_transcription:
   live_enabled: true
 
 detectors:
-  openvino:
-    type: openvino
+  onnx_cpu:
+    type: onnx
     device: CPU
 
 model:
-  path: /usr/local/share/frigate/models/yolov9t-640-ov.onnx
+  path: /usr/local/share/frigate/models/yolo26n.onnx
   model_type: yolo-generic
-  width: 640
-  height: 640
+  width: 704
+  height: 576
   input_tensor: nchw
   input_dtype: float
   input_pixel_format: rgb
