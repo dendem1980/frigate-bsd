@@ -77,6 +77,8 @@ import {
   LuVideo,
   LuVideoOff,
   LuX,
+  LuZap,
+  LuZapOff,
 } from "react-icons/lu";
 import {
   MdClosedCaption,
@@ -339,6 +341,10 @@ export default function LiveCameraView({
   const [webRTC, setWebRTC] = useState(false);
   const [pip, setPip] = useState(false);
   const [lowBandwidth, setLowBandwidth] = useState(false);
+  const [forceMse, setForceMse] = useUserPersistence<boolean>(
+    `${camera.name}-force-mse`,
+    false,
+  );
 
   const [playInBackground, setPlayInBackground] = useUserPersistence<boolean>(
     `${camera.name}-background-play`,
@@ -362,6 +368,13 @@ export default function LiveCameraView({
   });
 
   const preferredLiveMode = useMemo(() => {
+    const mseSupported =
+      "MediaSource" in window || "ManagedMediaSource" in window;
+
+    if (forceMse && isRestreamed && mseSupported) {
+      return "mse";
+    }
+
     if (mic) {
       return "webrtc";
     }
@@ -378,7 +391,7 @@ export default function LiveCameraView({
       return "jsmpeg";
     }
 
-    if (!("MediaSource" in window || "ManagedMediaSource" in window)) {
+    if (!mseSupported) {
       return "webrtc";
     }
 
@@ -387,7 +400,7 @@ export default function LiveCameraView({
     }
 
     return "mse";
-  }, [lowBandwidth, mic, webRTC, isRestreamed]);
+  }, [forceMse, lowBandwidth, mic, webRTC, isRestreamed]);
 
   useKeyboardListener(["m", "Escape"], (key, modifiers) => {
     if (!modifiers.down) {
@@ -672,6 +685,23 @@ export default function LiveCameraView({
                 disabled={!cameraEnabled || debug}
               />
             )}
+            {isRestreamed &&
+              ("MediaSource" in window ||
+                "ManagedMediaSource" in window) && (
+                <CameraFeatureToggle
+                  className="p-2 md:p-0"
+                  variant={fullscreen ? "overlay" : "primary"}
+                  Icon={forceMse ? LuZap : LuZapOff}
+                  isActive={forceMse ?? false}
+                  title={
+                    forceMse
+                      ? "MSE mode: ON (click to switch back to auto/WebRTC)"
+                      : "MSE mode: OFF (click to force MSE playback)"
+                  }
+                  onClick={() => setForceMse(!(forceMse ?? false))}
+                  disabled={!cameraEnabled || debug}
+                />
+              )}
             <FrigateCameraFeatures
               camera={camera}
               recordingEnabled={camera.record.enabled_in_config}
