@@ -1,0 +1,81 @@
+# frigate-face-daemon — hi-res face recognition for Frigate 0.18.3 ("schema B")
+
+Frigate core runs face recognition only on **detect-stream** frames. On a
+street camera the detect stream is ~640×720, faces there are ~15 px and
+face recognition never works. Frigate core has no hook to pull a hi-res
+frame for an event.
+
+This daemon adds exactly that, **without modifying Frigate**:
+
+```
+Frigate event (person @ doroga, detect stream)
+  → wait for the hi-res archive (doroga_lpr, 2560×1440) segments to flush
+  → decode ~20 sampled frames (ffmpeg)
+  → YuNet face detection (same model as frigate: facedet.onnx)
+  → FaceNet embedding (same model + preprocessing: facenet.tflite)
+  → cosine match vs enrolled faces (FACE_DIR/<name>/*.jpg)
+  → POST /api/events/{id}/sub_label  (native UI field)
+```
+
+Why not `type: lpr`-style dedicated camera: that scheme runs the detector
+continuously at hi-res; this one only spends CPU on actual events.
+
+## Install
+
+```sh
+# files
+install -d /usr/local/frigate-face-daemon
+install -m 0755 frigate_face_daemon.py /usr/local/frigate-face-daemon/
+install -m 0644 frigate_faced.yaml /usr/local/etc/
+install -m 0755 frigate_faced.rc /usr/local/etc/rc.d/frigate_faced
+
+# enable
+sysrc frigate_faced_enable=yes
+service frigate_faced start
+tail -f /var/log/frigate_faced.log
+```
+
+Requirements (all already present on the live host):
+- `/usr/local/frigate-venv` (frigate venv: opencv, ai-edge-litert, requests, joserfc, yaml)
+- models in `/config/model_cache/facedet/` (facedet.onnx, facenet.tflite)
+- hi-res camera recording to `/media/frigate/recordings/.../<hires_camera>/`
+  (here: `doroga_lpr`, 2560×1440 from camera .113 stream1)
+- `/config/.jwt_secret` readable (daemon mints an admin JWT; local root trust)
+
+## Enrollment
+
+Put face photos per person:
+
+```sh
+mkdir -p /media/frigate/clips/faces/<name>
+cp face1.jpg face2.jpg /media/frigate/clips/faces/<name>/
+```
+
+1–5 frontal photos, face ≥ 100 px. The daemon rebuilds embeddings
+automatically when the directory changes. This is the same FACE_DIR
+(`/media/frigate/clips/faces`) Frigate core uses.
+
+Note: the venv opencv has no contrib `cv2.face` module, so Frigate core's
+own face alignment cannot run here; this daemon does alignment with YuNet
+eye landmarks (same geometry, enrollment and matching are consistent).
+
+## Test without waiting for a real event
+
+```sh
+# process an archive range as a synthetic event (no API write):
+/usr/local/frigate-venv/bin/python3 /usr/local/frigate-face-daemon/frigate_face_daemon.py \
+  --config /usr/local/etc/frigate_faced.yaml \
+  --test "$(date -d 'today 12:00' +%s),$(date -d 'today 12:30' +%s)" --verbose
+```
+
+Best face crop is saved to `/media/frigate/clips/face-daemon/<event_id>.jpg`.
+
+## Limits / notes
+
+- Result lands in the event **sub_label** (native UI field) ~5–30 s after
+  the event ends (archive flush latency).
+- FOV differs between detect (640×720) and hi-res (2560×1440) streams, so
+  the detector runs over the whole hi-res frame, not a person-box crop;
+  the event box is only a trigger.
+- Events already carrying a non-face sub_label are not overwritten by
+  Frigate core; the daemon writes only on confident matches (≥ unknown_score).

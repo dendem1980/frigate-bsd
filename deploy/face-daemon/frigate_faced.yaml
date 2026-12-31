@@ -1,0 +1,24 @@
+# Frigate hi-res face-recognition daemon config.
+# Installed as /usr/local/etc/frigate_faced.yaml
+
+frigate_url: http://127.0.0.1:5001
+jwt_secret_file: /config/.jwt_secret
+
+poll_interval: 3            # seconds between event polls
+recordings_dir: /media/frigate/recordings
+face_dir: /media/frigate/clips/faces
+crops_dir: /media/frigate/clips/face-daemon
+
+write_sub_label: true       # write recognized name into the event (native sub_label)
+unknown_score: 0.8          # min confidence to accept a match (frigate default)
+detection_threshold: 0.4    # YuNet score threshold (lower than frigate's 0.7: full-frame detection scores lower)
+min_face_area: 2500         # px^2 (~50x50); smaller crops give unreliable embeddings
+segment_wait_timeout: 60    # max seconds to wait for archive segments to flush
+blur_confidence_filter: true
+
+watch:
+  - camera: doroga          # detect-stream camera that produces events
+    labels: [person]
+    hires_camera: doroga_lpr  # recordings subdir with the hi-res (2560x1440) stream
+    frame_sample_fps: 0.5   # frames sampled per second from each archive segment
+    max_frames: 20          # max archive frames processed per event
