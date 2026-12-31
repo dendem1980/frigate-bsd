@@ -2,13 +2,15 @@
 """
 Frigate face-recognition daemon ("schema B").
 
-Watches Frigate events (e.g. person on `doroga` detected on the cheap detect
+Watches Frigate events (person/car on `doroga` detected on the cheap detect
 stream), then pulls hi-res frames from the camera's RECORD archive (the
-`doroga_lpr` 2560x1440 segments), runs YuNet face detection + FaceNet
-embedding (same models and preprocessing as Frigate core) and matches faces
-against enrolled images in FACE_DIR (/media/frigate/clips/faces/<name>/*.jpg).
-The result is written back to the event as a native sub_label via the
-Frigate API.
+`doroga_lpr` 2560x1440 segments). Two pipelines:
+- face: YuNet detection + FaceNet embedding matched against enrolled images
+  in FACE_DIR (/media/frigate/clips/faces/<name>/*.jpg), result written as a
+  native sub_label.
+- lpr: YOLOv9 plate detection + PaddleOCR recognition (recognition_v4 + CTC),
+  result written via the native recognized_license_plate endpoint.
+Same models and preprocessing as Frigate core in both cases.
 
 Why a daemon: Frigate core only runs face recognition on detect-stream frames
 (too low-res for street cameras) and has no "grab hi-res frame for an event"
@@ -37,6 +39,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import onnxruntime as ort
 import requests
 import yaml
 from scipy import stats
@@ -104,7 +107,7 @@ def similarity_to_confidence(
     return confidence
 
 
-DEFAULT_CONFIG = "/usr/local/etc/frigate-face-daemon.yaml"
+DEFAULT_CONFIG = "/usr/local/etc/frigate_faced.yaml"
 STATE_FILE = "/var/db/frigate-face-daemon.processed"
 MAX_DETECTION_HEIGHT = 1080  # same as frigate core
 
@@ -125,14 +128,32 @@ DEFAULTS = {
     "segment_wait_timeout": 60,
     "ffmpeg": "/usr/local/bin/ffmpeg",
     "blur_confidence_filter": True,
+    "lpr": {
+        "detection_threshold": 0.7,   # yolov9 plate box score (frigate lpr default)
+        "recognition_threshold": 0.7, # min avg CTC char confidence to accept a plate
+        "min_plate_area": 1000,       # px^2 in the hi-res frame (frigate lpr.min_area)
+        # Russian plate format; set to null to accept any OCR output
+        "format": "[АВЕКМНОРСТУХ]\\d{3}[АВЕКМНОРСТУХ]{2}\\d{2,3}",
+        "write_recognized_plate": True,
+        "threads": 4,
+    },
     "watch": [
         {
             "camera": "doroga",
             "labels": ["person"],
             "hires_camera": "doroga_lpr",
-            "frame_sample_fps": 2,
+            "pipeline": "face",
+            "frame_sample_fps": 0.5,
             "max_frames": 20,
-        }
+        },
+        {
+            "camera": "doroga",
+            "labels": ["car"],
+            "hires_camera": "doroga_lpr",
+            "pipeline": "lpr",
+            "frame_sample_fps": 0.5,
+            "max_frames": 10,
+        },
     ],
 }
 
@@ -144,13 +165,14 @@ def load_config(path):
             user_cfg = yaml.safe_load(f) or {}
         for k, v in user_cfg.items():
             if k == "watch" and isinstance(v, list):
-                # merge per-camera overrides onto defaults by camera name
-                by_cam = {w["camera"]: w for w in cfg["watch"]}
+                # merge per-(camera, pipeline) overrides onto defaults
+                by_key = {(w["camera"], w.get("pipeline", "face")): w for w in cfg["watch"]}
                 for w in v:
-                    base = by_cam.get(w.get("camera"), {})
+                    key = (w.get("camera"), w.get("pipeline", "face"))
+                    base = by_key.get(key, {})
                     base.update(w)
-                    by_cam[w.get("camera")] = base
-                cfg["watch"] = list(by_cam.values())
+                    by_key[key] = base
+                cfg["watch"] = list(by_key.values())
             else:
                 cfg[k] = v
     return cfg
@@ -211,6 +233,20 @@ class FrigateAPI:
         r = self.session.post(
             f"{self.base}/events/{event_id}/sub_label",
             json={"subLabel": sub_label, "subLabelScore": round(float(score), 3)},
+            headers=self._headers(),
+            timeout=15,
+        )
+        return r.status_code, r.text[:200]
+
+    def set_plate(self, event_id, plate, score):
+        """Write a recognized plate via the native endpoint (data JSON
+        recognized_license_plate field). Score must be in (0, 1]."""
+        r = self.session.post(
+            f"{self.base}/events/{event_id}/recognized_license_plate",
+            json={
+                "recognizedLicensePlate": plate,
+                "recognizedLicensePlateScore": min(1.0, max(0.001, round(float(score), 3))),
+            },
             headers=self._headers(),
             timeout=15,
         )
@@ -393,6 +429,177 @@ class FacePipeline:
         return label, max(0, round(score - self._blur_reduction(face_crop_bgr), 2))
 
 
+# ---------------------------------------------------------------- plate models
+
+
+class PlatePipeline:
+    """YOLOv9 plate detect + PaddleOCR recognition (frigate-core equivalent).
+
+    Mirrors frigate's dedicated-LPR path: letterbox the frame to 256x256
+    (aspect preserved, centered), /255 normalize, then denormalize boxes by
+    the letterbox offset/scale. The plate crop is doubled for OCR, then
+    recognized with recognition_v4 + greedy CTC decoding over ppocr_keys_v1.
+    Frigate's intermediate PaddleOCR text-detection pass is skipped: the
+    YOLOv9 crop is already a tight single-line plate.
+    """
+
+    LPR_SIZE = 256
+    REC_HEIGHT = 48
+    REC_WIDTH = 320
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        lpr_cfg = cfg.get("lpr", {})
+        self.detection_threshold = float(lpr_cfg.get("detection_threshold", 0.7))
+        self.recognition_threshold = float(lpr_cfg.get("recognition_threshold", 0.7))
+        self.min_plate_area = int(lpr_cfg.get("min_plate_area", 1000))
+        fmt = lpr_cfg.get("format")
+        self.format_re = re.compile(fmt) if fmt else None
+
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = int(lpr_cfg.get("threads", 4))
+        providers = ["CPUExecutionProvider"]
+        plate_onnx = os.path.join(
+            MODEL_CACHE_DIR, "yolov9_license_plate", "yolov9-256-license-plates.onnx"
+        )
+        rec_onnx = os.path.join(MODEL_CACHE_DIR, "paddleocr-onnx", "recognition_v4.onnx")
+        keys_path = os.path.join(MODEL_CACHE_DIR, "paddleocr-onnx", "ppocr_keys_v1.txt")
+        self.det_session = ort.InferenceSession(plate_onnx, opts, providers=providers)
+        self.rec_session = ort.InferenceSession(rec_onnx, opts, providers=providers)
+
+        # CTC char map, same as frigate CTCDecoder: blank + keys + space
+        with open(keys_path, encoding="utf-8") as f:
+            chars = ["blank"] + [line.strip() for line in f if line.strip()] + [" "]
+        self.char_map = {i: c for i, c in enumerate(chars)}
+        log.info(
+            "plate model ready: det_threshold=%.2f rec_threshold=%.2f format=%s",
+            self.detection_threshold, self.recognition_threshold, bool(self.format_re),
+        )
+
+    # -- detection ----------------------------------------------------------
+    def _letterbox(self, img):
+        """Resize to 256x256 preserving aspect, centered on black (frigate copy)."""
+        h, w = img.shape[:2]
+        if w > h:
+            new_h = int(((h / w) * self.LPR_SIZE) // 4 * 4)
+            img256 = cv2.resize(img, (self.LPR_SIZE, new_h))
+        else:
+            new_w = int(((w / h) * self.LPR_SIZE) // 4 * 4)
+            img256 = cv2.resize(img, (new_w, self.LPR_SIZE))
+        og_h, og_w = img256.shape[:2]
+        frame = np.zeros((self.LPR_SIZE, self.LPR_SIZE, 3), dtype=np.float32)
+        x_c = (self.LPR_SIZE - og_w) // 2
+        y_c = (self.LPR_SIZE - og_h) // 2
+        frame[y_c : y_c + og_h, x_c : x_c + og_w] = img256
+        blob = np.transpose(frame / 255.0, (2, 0, 1))[None]
+        return blob, og_w, og_h
+
+    def detect_plates(self, frame_bgr):
+        """Return (x1, y1, x2, y2, score) of the top plate box, or None.
+
+        Coordinates are in the original frame space; the box is expanded 5%
+        (frigate does this to help OCR)."""
+        img_h, img_w = frame_bgr.shape[:2]
+        blob, og_w, og_h = self._letterbox(frame_bgr)
+        outputs = self.det_session.run(None, {"images": blob})
+        predictions = outputs[0]
+        if predictions is None or len(predictions) == 0:
+            return None
+
+        # letterbox geometry of the ORIGINAL frame (frigate _detect_license_plate)
+        if img_w > img_h:
+            resized_h = int(((img_h / img_w) * self.LPR_SIZE) // 4 * 4)
+            resized_w = self.LPR_SIZE
+            scale_x = img_w / resized_w
+            scale_y = img_h / resized_h
+        else:
+            resized_w = int(((img_w / img_h) * self.LPR_SIZE) // 4 * 4)
+            resized_h = self.LPR_SIZE
+            scale_x = img_w / resized_w
+            scale_y = img_h / resized_h
+        x_offset = (self.LPR_SIZE - resized_w) // 2
+        y_offset = (self.LPR_SIZE - resized_h) // 2
+
+        top_score, top_box = -1.0, None
+        for prediction in predictions:
+            score = float(prediction[6])
+            if score < self.detection_threshold:
+                continue
+            x1 = (float(prediction[1]) - x_offset) * scale_x
+            y1 = (float(prediction[2]) - y_offset) * scale_y
+            x2 = (float(prediction[3]) - x_offset) * scale_x
+            y2 = (float(prediction[4]) - y_offset) * scale_y
+            if score > top_score:
+                top_score, top_box = score, (x1, y1, x2, y2)
+
+        if top_box is None:
+            return None
+        # expand 5% (frigate copy) and clip to frame
+        x1, y1, x2, y2 = top_box
+        exp_x, exp_y = (x2 - x1) * 0.05, (y2 - y1) * 0.05
+        x1 = max(0.0, x1 - exp_x)
+        y1 = max(0.0, y1 - exp_y)
+        x2 = min(float(img_w), x2 + exp_x)
+        y2 = min(float(img_h), y2 + exp_y)
+        box = (int(x1), int(y1), int(x2), int(y2))
+        if (box[2] - box[0]) * (box[3] - box[1]) < self.min_plate_area:
+            return None
+        return (*box, top_score)
+
+    # -- recognition ----------------------------------------------------------
+    def _preprocess_recognition(self, plate_crop_bgr):
+        """Gray -> resize h=48 -> NCHW (x-0.5)/0.5 -> mean-pad to 320 wide
+        (frigate _preprocess_recognition_image, enhancement disabled)."""
+        gray = cv2.cvtColor(plate_crop_bgr, cv2.COLOR_BGR2GRAY)
+        img3 = cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB)
+        h, w = img3.shape[:2]
+        resized_w = min(self.REC_WIDTH, int(np.ceil(self.REC_HEIGHT * w / h)))
+        resized = cv2.resize(img3, (resized_w, self.REC_HEIGHT))
+        resized = resized.transpose((2, 0, 1)).astype("float32")
+        resized = (resized / 255.0 - 0.5) / 0.5
+        mean_pixel = np.mean(resized, axis=(1, 2), keepdims=True)
+        padded = np.full((3, self.REC_HEIGHT, self.REC_WIDTH), mean_pixel, dtype=np.float32)
+        padded[:, :, :resized_w] = resized
+        return padded[None]
+
+    def recognize(self, plate_crop_bgr):
+        """Return (plate_text, avg_char_confidence)."""
+        blob = self._preprocess_recognition(plate_crop_bgr)
+        outputs = self.rec_session.run(None, {"x": blob})
+        probs = outputs[0]
+        if probs.ndim == 3:
+            probs = probs[0]
+        # greedy CTC decode (frigate CTCDecoder)
+        seq_log_probs = np.log(probs + 1e-8)
+        best_path = np.argmax(seq_log_probs, axis=1)
+        merged, merged_probs = [], []
+        for t, char_index in enumerate(best_path):
+            if char_index != 0 and (t == 0 or char_index != best_path[t - 1]):
+                merged.append(char_index)
+                merged_probs.append(seq_log_probs[t, char_index])
+        plate = "".join(self.char_map.get(idx, "") for idx in merged)
+        confidence = float(np.exp(np.mean(merged_probs))) if merged_probs else 0.0
+        return plate, confidence
+
+    def process_frame(self, frame_bgr):
+        """Detect + recognize in one hi-res frame.
+
+        Returns (plate, confidence, crop_2x) or None."""
+        box = self.detect_plates(frame_bgr)
+        if box is None:
+            return None
+        x1, y1, x2, y2, _score = box
+        crop = frame_bgr[y1:y2, x1:x2]
+        if crop.size == 0:
+            return None
+        # double the size for better OCR (frigate copy)
+        crop = cv2.resize(crop, (2 * crop.shape[1], 2 * crop.shape[0]))
+        plate, confidence = self.recognize(crop)
+        if not plate:
+            return None
+        return plate, confidence, crop
+
+
 # ---------------------------------------------------------------- archive
 
 
@@ -457,6 +664,9 @@ class Daemon:
         self.cfg = cfg
         self.api = FrigateAPI(cfg)
         self.pipe = FacePipeline(cfg)
+        self.plate_pipe = PlatePipeline(cfg) if any(
+            w.get("pipeline") == "lpr" for w in cfg["watch"]
+        ) else None
         self.processed = self._load_state()
         os.makedirs(cfg["crops_dir"], exist_ok=True)
 
@@ -491,6 +701,12 @@ class Daemon:
 
     # -- main event handling ----------------------------------------------
     def handle_event(self, event, watch):
+        if watch.get("pipeline") == "lpr":
+            self.handle_lpr_event(event, watch)
+        else:
+            self.handle_face_event(event, watch)
+
+    def handle_face_event(self, event, watch):
         event_id = event.get("id")
         start = event.get("start_time")
         end = event.get("end_time") or start
@@ -585,15 +801,103 @@ class Daemon:
         else:
             log.info("event %s: sub_label=%s score=%.2f (write disabled)", event_id, label, score)
 
+    def handle_lpr_event(self, event, watch):
+        """LPR phase: detect + recognize plates on hi-res frames, write the
+        result via the native recognized_license_plate endpoint."""
+        event_id = event.get("id")
+        start = event.get("start_time")
+        end = event.get("end_time") or start
+        if not start:
+            return
+        log.info(
+            "lpr event %s: %s on %s [%.0f..%.0f]",
+            event_id, event.get("label"), event.get("camera"), start, end,
+        )
+
+        deadline = time.time() + self.cfg["segment_wait_timeout"]
+        segments = []
+        while time.time() < deadline:
+            segments = find_segments(
+                self.cfg["recordings_dir"], watch["hires_camera"], start, end
+            )
+            if segments:
+                break
+            time.sleep(3)
+        if not segments:
+            log.warning("lpr event %s: no %s segments found", event_id, watch["hires_camera"])
+            return
+
+        budget = watch["max_frames"]
+        tmp_dir = tempfile.mkdtemp(prefix="faced_lpr_")
+        best = None  # (confidence, plate, crop)
+        n_frames = 0
+        try:
+            for i, seg in enumerate(segments):
+                if budget <= 0:
+                    break
+                per_seg = max(1, budget // max(1, len(segments) - i))
+                frames = extract_frames(
+                    self.cfg["ffmpeg"], seg, tmp_dir,
+                    watch.get("frame_sample_fps", 0.5), 40, f"l{i}",
+                )
+                if len(frames) > per_seg:
+                    idxs = np.linspace(0, len(frames) - 1, per_seg).astype(int)
+                    frames = [frames[j] for j in sorted(set(idxs.tolist()))]
+                budget -= len(frames)
+                n_frames += len(frames)
+                for frame in frames:
+                    img = cv2.imread(frame)
+                    if img is None:
+                        continue
+                    res = self.plate_pipe.process_frame(img)
+                    if res is None:
+                        continue
+                    plate, confidence, crop = res
+                    # format filter (frigate _passes_plate_filters)
+                    if self.plate_pipe.format_re and not self.plate_pipe.format_re.fullmatch(plate):
+                        log.debug("lpr event %s: filtered '%s' (format)", event_id, plate)
+                        continue
+                    log.debug("lpr event %s: plate '%s' (%.2f)", event_id, plate, confidence)
+                    if confidence < self.plate_pipe.recognition_threshold:
+                        continue
+                    if best is None or confidence > best[0]:
+                        best = (confidence, plate, crop.copy())
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+        log.info(
+            "lpr event %s: %d segment(s), %d frame(s)", event_id, len(segments), n_frames
+        )
+        if best is None:
+            log.info("lpr event %s: no plate recognized", event_id)
+            return
+
+        confidence, plate, crop = best
+        crop_path = os.path.join(self.cfg["crops_dir"], f"{event_id}_plate.jpg")
+        cv2.imwrite(crop_path, crop)
+        if self.cfg["lpr"].get("write_recognized_plate", True):
+            code, body = self.api.set_plate(event_id, plate, confidence)
+            log.info(
+                "lpr event %s: plate=%s score=%.2f -> API %s %s",
+                event_id, plate, confidence, code, body,
+            )
+        else:
+            log.info("lpr event %s: plate=%s score=%.2f (write disabled)", event_id, plate, confidence)
+
     def run(self, test_range=None, test_write=False):
         if test_range:
             self._run_test(test_range, test_write)
             return
-        watch_by_cam = {w["camera"]: w for w in self.cfg["watch"]}
+        # keyed by (camera, pipeline): the same camera can have both a face
+        # and an lpr watch
+        watch_by_key = {(w["camera"], w.get("pipeline", "face")): w for w in self.cfg["watch"]}
         # rolling 1h window; dedupe via processed-id set (survives restarts)
         after = time.time() - 3600
         face_mtime = self._face_dir_mtime()
-        log.info("daemon started, watching: %s", ", ".join(watch_by_cam))
+        log.info(
+            "daemon started, watching: %s",
+            ", ".join(f"{c}:{p}" for c, p in watch_by_key),
+        )
         while True:
             try:
                 after = time.time() - 3600  # rolling 1h window
@@ -601,7 +905,7 @@ class Daemon:
                     log.info("face dir changed, rebuilding embeddings")
                     self.pipe.reload_faces()
                     face_mtime = self._face_dir_mtime()
-                for cam, watch in watch_by_cam.items():
+                for (cam, _pipe), watch in watch_by_key.items():
                     for label in watch.get("labels", ["person"]):
                         events = self.api.get_events(cam, label, after=after)
                         for ev in events:
@@ -619,24 +923,30 @@ class Daemon:
                 log.exception("loop error: %s", e)
             time.sleep(self.cfg["poll_interval"])
 
-    def _run_test(self, test_range, test_write):
+    def _run_test(self, test_range, test_write, pipeline="face"):
         """Process an archive time range as one synthetic event (no API write
         unless test_write). Range: 'START,EPOCH' or 'HH:MM-HH:MM' today."""
         start, end = test_range
-        watch = self.cfg["watch"][0]
+        watch = next(
+            (w for w in self.cfg["watch"] if w.get("pipeline", "face") == pipeline),
+            self.cfg["watch"][0],
+        )
         synthetic = {
             "id": f"test-{int(start)}",
             "camera": watch["camera"],
-            "label": "person",
+            "label": "car" if watch.get("pipeline") == "lpr" else "person",
             "start_time": start,
             "end_time": end,
         }
         old_write = self.cfg["write_sub_label"]
+        old_lpr_write = self.cfg["lpr"].get("write_recognized_plate", True)
         self.cfg["write_sub_label"] = test_write
+        self.cfg["lpr"]["write_recognized_plate"] = test_write
         try:
             self.handle_event(synthetic, watch)
         finally:
             self.cfg["write_sub_label"] = old_write
+            self.cfg["lpr"]["write_recognized_plate"] = old_lpr_write
 
 
 def parse_args():
@@ -644,6 +954,8 @@ def parse_args():
     p.add_argument("--config", default=DEFAULT_CONFIG)
     p.add_argument("--test", metavar="START,END",
                    help="one-shot: process epoch range START,END from archive")
+    p.add_argument("--test-pipeline", choices=["face", "lpr"], default="face",
+                   help="with --test: which pipeline to run (default face)")
     p.add_argument("--test-write", action="store_true",
                    help="with --test: also write sub_label to the (fake) event")
     p.add_argument("--verbose", action="store_true")
@@ -660,7 +972,7 @@ def main():
     if args.test:
         parts = args.test.split(",")
         daemon = Daemon(cfg)
-        daemon._run_test((float(parts[0]), float(parts[1])), args.test_write)
+        daemon._run_test((float(parts[0]), float(parts[1])), args.test_write, args.test_pipeline)
         return
     daemon = Daemon(cfg)
     daemon.run()

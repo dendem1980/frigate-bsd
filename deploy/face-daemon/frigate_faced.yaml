@@ -20,5 +20,21 @@ watch:
   - camera: doroga          # detect-stream camera that produces events
     labels: [person]
     hires_camera: doroga_lpr  # recordings subdir with the hi-res (2560x1440) stream
+    pipeline: face
     frame_sample_fps: 0.5   # frames sampled per second from each archive segment
     max_frames: 20          # max archive frames processed per event
+
+  - camera: doroga
+    labels: [car]
+    hires_camera: doroga_lpr
+    pipeline: lpr
+    frame_sample_fps: 0.5
+    max_frames: 10
+
+lpr:
+  detection_threshold: 0.7    # yolov9 plate box score (frigate lpr default)
+  recognition_threshold: 0.7  # min avg CTC confidence to accept a plate
+  min_plate_area: 1000        # px^2 in the hi-res frame
+  format: '[АВЕКМНОРСТУХ]\d{3}[АВЕКМНОРСТУХ]{2}\d{2,3}'  # Russian plates; null = any
+  write_recognized_plate: true
+  threads: 4

@@ -1,4 +1,4 @@
-# frigate-face-daemon — hi-res face recognition for Frigate 0.18.3 ("schema B")
+# frigate-face-daemon — hi-res face + plate recognition for Frigate 0.18.3 ("schema B")
 
 Frigate core runs face recognition only on **detect-stream** frames. On a
 street camera the detect stream is ~640×720, faces there are ~15 px and
@@ -8,13 +8,22 @@ frame for an event.
 This daemon adds exactly that, **without modifying Frigate**:
 
 ```
-Frigate event (person @ doroga, detect stream)
+Frigate event (person @ doroga, detect stream)          [pipeline: face]
   → wait for the hi-res archive (doroga_lpr, 2560×1440) segments to flush
   → decode ~20 sampled frames (ffmpeg)
   → YuNet face detection (same model as frigate: facedet.onnx)
   → FaceNet embedding (same model + preprocessing: facenet.tflite)
   → cosine match vs enrolled faces (FACE_DIR/<name>/*.jpg)
-  → POST /api/events/{id}/sub_label  (native UI field)
+  → POST /events/{id}/sub_label  (native UI field)
+
+Frigate event (car @ doroga, detect stream)             [pipeline: lpr]
+  → wait for the hi-res archive segments to flush
+  → decode ~10 sampled frames (ffmpeg)
+  → YOLOv9 plate detection (yolov9-256-license-plates.onnx, 256 letterbox)
+  → crop +5% expand, 2× upscale
+  → PaddleOCR recognition_v4 + greedy CTC decode (ppocr_keys_v1.txt)
+  → format filter (Russian plates by default)
+  → POST /events/{id}/recognized_license_plate  (native event data field)
 ```
 
 Why not `type: lpr`-style dedicated camera: that scheme runs the detector
@@ -36,8 +45,11 @@ tail -f /var/log/frigate_faced.log
 ```
 
 Requirements (all already present on the live host):
-- `/usr/local/frigate-venv` (frigate venv: opencv, ai-edge-litert, requests, joserfc, yaml)
+- `/usr/local/frigate-venv` (frigate venv: opencv, ai-edge-litert, onnxruntime, requests, joserfc, yaml)
 - models in `/config/model_cache/facedet/` (facedet.onnx, facenet.tflite)
+- models for the lpr pipeline in `/config/model_cache/yolov9_license_plate/`
+  (yolov9-256-license-plates.onnx) and `/config/model_cache/paddleocr-onnx/`
+  (recognition_v4.onnx, ppocr_keys_v1.txt)
 - hi-res camera recording to `/media/frigate/recordings/.../<hires_camera>/`
   (here: `doroga_lpr`, 2560×1440 from camera .113 stream1)
 - `/config/.jwt_secret` readable (daemon mints an admin JWT; local root trust)
@@ -66,9 +78,13 @@ eye landmarks (same geometry, enrollment and matching are consistent).
 /usr/local/frigate-venv/bin/python3 /usr/local/frigate-face-daemon/frigate_face_daemon.py \
   --config /usr/local/etc/frigate_faced.yaml \
   --test "$(date -d 'today 12:00' +%s),$(date -d 'today 12:30' +%s)" --verbose
+# run the lpr pipeline instead of face:
+/usr/local/frigate-venv/bin/python3 /usr/local/frigate-face-daemon/frigate_face_daemon.py \
+  --test "$(date -d 'today 12:00' +%s),$(date -d 'today 12:30' +%s)" --test-pipeline lpr
 ```
 
-Best face crop is saved to `/media/frigate/clips/face-daemon/<event_id>.jpg`.
+Best face crop is saved to `/media/frigate/clips/face-daemon/<event_id>.jpg`
+(best plate crop to `<event_id>_plate.jpg`).
 
 ## Limits / notes
 
