@@ -1,0 +1,19 @@
+Frigate NVR is a complete, local, open source NVR with AI object detection.
+It records IP camera streams, runs real-time object detection, and exposes
+a REST API and web UI. This port installs the Frigate backend into the
+system python (no venv), wired for the dendem1980 BSD deployment kit:
+
+- the frigate python package into PYTHON_SITELIBDIR (entry point:
+  python -m frigate),
+- database migrations into ${PREFIX}/share/frigate/migrations,
+- label maps into ${PREFIX}/share/frigate/ (symlinked to /labelmap.txt and
+  /audio-labelmap.txt by the launcher, matching the upstream docker layout),
+- an rc.d script at ${PREFIX}/etc/rc.d/frigate and a launcher at
+  ${PREFIX}/bin/frigate,
+- a config sample at ${PREFIX}/etc/frigate/config.yaml.sample.
+
+Runtime data lives in /config (config, database, model cache) and
+/media/frigate (recordings, thumbnails). See deploy/README-deploy.md for
+go2rtc, nginx, the web UI, and the optional face/LPR daemon.
+
+The detector models are provided separately by multimedia/frigate-models.

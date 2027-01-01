@@ -1,0 +1,36 @@
+#!/bin/sh
+#
+# PROVIDE: frigate
+# REQUIRE: LOGIN
+# KEYWORD: shutdown
+#
+# Add the following line to /etc/rc.conf to enable frigate:
+#
+# frigate_enable="YES"
+#
+# Optional variables:
+# frigate_config="/config"   (passed to the launcher as FRIGATE_CONFIG)
+
+. /etc/rc.subr
+
+name=frigate
+rcvar=frigate_enable
+
+load_rc_config $name
+
+: ${frigate_enable="NO"}
+: ${frigate_config="/config"}
+
+command=/usr/sbin/daemon
+procname=%%PYTHON_CMD%%
+command="-p /var/run/frigate.pid -o /var/log/frigate/frigate/current -m 3 %%PREFIX%%/bin/frigate"
+pidfile=/var/run/frigate.pid
+
+start_precmd=frigate_precmd
+
+frigate_precmd() {
+	export FRIGATE_CONFIG="${frigate_config}"
+	mkdir -p /var/log/frigate/frigate
+}
+
+run_rc_command "$1"

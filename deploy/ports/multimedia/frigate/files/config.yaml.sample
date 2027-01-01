@@ -1,0 +1,46 @@
+# Frigate config sample installed by multimedia/frigate.
+# Copy to /config/config.yaml and adapt. Full reference:
+#   https://docs.frigate.video/configuration/
+# Deployment kit instructions: deploy/README-deploy.md
+
+mqtt:
+  enabled: false
+
+auth:
+  enabled: false
+
+record:
+  enabled: true
+
+# Object detection via the multimedia/frigate-models port (ONNX, CPU).
+detectors:
+  onnx:
+    type: onnx
+    device: CPU
+
+model:
+  path: /usr/local/share/frigate-models/yolo11n_q8.onnx
+  model_type: yolo-generic
+  width: 352
+  height: 288
+  input_tensor: nchw
+  input_dtype: float
+  input_pixel_format: rgb
+  labelmap_path: /usr/local/share/frigate-models/labelmap.txt
+
+# Cameras are usually restreamed through go2rtc (127.0.0.1:8554).
+# See deploy/scripts/jail_build_go2rtc2.sh and the go2rtc config sample.
+cameras:
+  front:
+    enabled: true
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/front
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+            - record
+    detect:
+      width: 1280
+      height: 720
+      fps: 5

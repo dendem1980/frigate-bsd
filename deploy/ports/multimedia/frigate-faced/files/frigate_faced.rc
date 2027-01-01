@@ -1,0 +1,70 @@
+#!/bin/sh
+#
+# PROVIDE: frigate_faced
+# REQUIRE: frigate
+# KEYWORD: shutdown
+#
+# Frigate hi-res face-recognition and license plate daemon (schema B).
+# Add to /etc/rc.conf:  frigate_faced_enable="yes"
+#
+
+. /etc/rc.subr
+
+name="frigate_faced"
+rcvar="${name}_enable"
+
+PIDFILE="/var/run/${name}.pid"
+PYTHON="%%PYTHON_CMD%%"
+DAEMON="%%PREFIX%%/lib/frigate-faced/frigate_face_daemon.py"
+CONFIG="%%PREFIX%%/etc/${name}.yaml"
+LOGFILE="/var/log/${name}.log"
+
+load_rc_config "$name"
+
+: "${frigate_faced_enable="no"}"
+
+start_cmd="${name}_start"
+stop_cmd="${name}_stop"
+status_cmd="${name}_status"
+
+frigate_faced_start()
+{
+    if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+        echo "${name} already running (pid $(cat "$PIDFILE"))"
+        return 0
+    fi
+    echo "Starting ${name}."
+    nohup "$PYTHON" "$DAEMON" --config "$CONFIG" >> "$LOGFILE" 2>&1 &
+    echo $! > "$PIDFILE"
+}
+
+frigate_faced_stop()
+{
+    if [ ! -f "$PIDFILE" ]; then
+        echo "${name} not running (no pidfile)"
+        return 0
+    fi
+    pid="$(cat "$PIDFILE")"
+    if kill -0 "$pid" 2>/dev/null; then
+        echo "Stopping ${name} (pid $pid)."
+        kill "$pid"
+        for i in 1 2 3 4 5 6 7 8 9 10; do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 1
+        done
+        kill -0 "$pid" 2>/dev/null && kill -9 "$pid"
+    fi
+    rm -f "$PIDFILE"
+}
+
+frigate_faced_status()
+{
+    if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+        echo "${name} running (pid $(cat "$PIDFILE"))"
+    else
+        echo "${name} not running"
+        return 1
+    fi
+}
+
+run_rc_command "$1"

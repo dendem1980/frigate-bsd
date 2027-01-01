@@ -1,0 +1,3 @@
+lib/frigate-faced/frigate_face_daemon.py
+etc/frigate_faced.yaml
+etc/rc.d/frigate_faced

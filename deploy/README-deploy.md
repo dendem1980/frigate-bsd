@@ -117,6 +117,53 @@ ln -sfn /usr/local/share/frigate-models/labelmap.txt     /usr/local/share/frigat
 `/usr/local/share/frigate/models/yolo11n_q8.onnx` и
 `/usr/local/share/frigate/models/labelmap.txt`.
 
+## Порт `multimedia/frigate` (системный python, без venv)
+
+Альтернатива venv-схеме: backend ставится pkg-портом в системный python
+(flavor py312) и управляется rc.d. Порт лежит в `deploy/ports/multimedia/frigate`.
+
+Что устанавливает пакет `frigate-0.18.3`:
+
+- `PYTHON_SITELIBDIR/frigate/` — python-пакет (запуск: `python3.12 -m frigate`),
+- `share/frigate/migrations/` — DB-миграции (launcher делает этот cwd),
+- `share/frigate/{labelmap,audio-labelmap}.txt` — launcher симлинкует их в
+  `/labelmap.txt` и `/audio-labelmap.txt` (абсолютные пути frigate),
+- `bin/frigate` — launcher (HOME=/config, mkdir /config /media/frigate, cd datadir),
+- `etc/rc.d/frigate` — rc.d скрипт (`frigate_enable="YES"` в rc.conf),
+- `etc/frigate/config.yaml.sample` — пример конфига.
+
+Сборка и установка (в jail, дерево портов с наложенными dendem-портами
+`net/py-onvif-zeep-async`, `misc/py-transformers`, `devel/py-py3nvml`):
+
+```sh
+# distfile тянется с GitHub (dendem1980/frigate-bsd @ a769090ce, 44 МБ)
+cd /usr/ports/multimedia/frigate
+make package install
+# модели — отдельным портом multimedia/frigate-models (см. выше)
+service frigate start
+```
+
+Данные рантайма: `/config` (config.yaml, frigate.db, model_cache) и
+`/media/frigate` (записи, скриншоты). Web UI и nginx — как в venv-схеме выше
+(порт ставит только backend).
+
+**go2rtc**: есть официальный порт `multimedia/go2rtc` (v1.11.0+, rc.d +
+`etc/go2rtc.yaml.sample`). В **quarterly** pkg-репо его НЕТ, в **latest**
+есть (проверено: go2rtc 1.11.0_1 ставится в jail 106). Порт frigate тянет
+его через OPTION `GO2RTC` (вкл. по умолчанию). Порядок запуска:
+`go2rtc` → `frigate` → `frigate_faced`. Живая сборка go2rtc 1.9.14 на .9
+остаётся, для новых установок — pkg из latest или сборка из дерева.
+
+**Смешение quarterly+latest**: в jail с обоими репо возможен конфликт
+`svt-av1-hdr` (latest) vs `svt-av1` (quarterly) — оба кладут
+`/usr/local/bin/SvtAv1EncApp`. Рекомендация: использовать один репо
+**latest** (как на .9), тогда `go2rtc` и `py312-accelerate` ставятся как pkg.
+
+**py312-ai-edge-litert**: нет ни в quarterly, ни в latest — это локальный
+dendem-порт `devel/py-ai-edge-litert` (системный flatbuffers, офлайн
+distfile'ы litert-deps/litert-tflite). Копия порта: `deploy/ports/devel/`.
+Нужен для TFLite-детекторов (facenet.tflite демона лиц).
+
 ## Face/LPR демон (schema B)
 
 Внешний сервис `frigate_faced` (один демон, две pipeline: `face` и `lpr`)

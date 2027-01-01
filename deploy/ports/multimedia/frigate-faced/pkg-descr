@@ -1,0 +1,17 @@
+External face-recognition and license-plate-recognition daemon for Frigate
+(schema B). One daemon, two pipelines (face, lpr), working on top of the
+Frigate REST API without modifying Frigate code.
+
+Event frames come from the detect stream; hi-res crops are pulled from the
+recording archive. Faces are enrolled via POST /faces/{name}/register and
+matched with a facenet ONNX embedding; plates are detected with a YOLOv9
+model and recognized with PaddleOCR ONNX models. Recognized results are
+written back through POST /events/{id}/recognized_license_plate.
+
+Installed by this port:
+- ${PREFIX}/lib/frigate-faced/frigate_face_daemon.py
+- ${PREFIX}/etc/frigate_faced.yaml (config: model paths, thresholds)
+- ${PREFIX}/etc/rc.d/frigate_faced (REQUIRE: frigate)
+
+Requires the multimedia/frigate-models port for the model files and
+multimedia/frigate for the Frigate package itself.
