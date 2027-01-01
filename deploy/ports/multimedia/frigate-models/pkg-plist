@@ -1,0 +1,11 @@
+share/frigate-models/MANIFEST.sha256
+share/frigate-models/labelmap.txt
+share/frigate-models/yolo11n_q8.onnx
+share/frigate-models/facedet/facedet.onnx
+share/frigate-models/facedet/facenet.tflite
+share/frigate-models/facedet/landmarkdet.yaml
+share/frigate-models/yolov9_license_plate/yolov9-256-license-plates.onnx
+share/frigate-models/paddleocr-onnx/classification.onnx
+share/frigate-models/paddleocr-onnx/detection_v5-small.onnx
+share/frigate-models/paddleocr-onnx/ppocr_keys_v1.txt
+share/frigate-models/paddleocr-onnx/recognition_v4.onnx

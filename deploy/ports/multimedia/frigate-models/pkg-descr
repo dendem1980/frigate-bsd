@@ -1,0 +1,28 @@
+Prebuilt machine-learning models used by the native Frigate 0.18 deployment
+on FreeBSD (jail frigate on 192.168.0.15). Everything installs read-only
+under %%PREFIX%%/share/frigate-models/ with a MANIFEST.sha256; wiring into
+Frigate is done with symlinks (see pkg-message).
+
+Contents:
+
+  yolo11n_q8.onnx + labelmap.txt
+      INT8-quantized YOLO11n ONNX detector, the production Frigate detector
+      (~35 fps at 352x288 on Xeon E5-2620 v2, 4 threads). Exported from
+      Ultralytics YOLO11n with /255 normalization; input must be a multiple
+      of 32.
+
+  facedet/ (YuNet ONNX + facenet.tflite + landmarkdet.yaml)
+      Frigate face pipeline models, loaded from MODEL_CACHE_DIR (/config/
+      model_cache) by Frigate core and reused by frigate_face_daemon.
+
+  yolov9_license_plate/yolov9-256-license-plates.onnx
+      YOLOv9 license-plate detector (256px) for the frigate_face_daemon LPR
+      pipeline (source: github.com/hawkeye217/yolov9-license-plates).
+
+  paddleocr-onnx/ (detection_v5-small, recognition_v4, classification,
+  ppocr_keys_v1.txt)
+      PaddleOCR ONNX stack for plate character recognition (recognition_v4 +
+      greedy CTC decoding), source: github.com/hawkeye217/paddleocr-onnx.
+
+Deliberately excluded: whisper/sherpa-onnx speech models (~950 MB, not used
+in the target deployment).

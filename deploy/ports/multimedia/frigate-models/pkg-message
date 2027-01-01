@@ -1,0 +1,24 @@
+{
+  "text": [
+    "frigate-models installed under:",
+    "  %%PREFIX%%/share/frigate-models/",
+    "",
+    "Wire the models into Frigate 0.18 (MODEL_CACHE_DIR defaults to",
+    "/config/model_cache; detector path is set in config.yaml):",
+    "",
+    "  # face + LPR stacks (daemon and Frigate core read these paths):",
+    "  ln -sfn %%PREFIX%%/share/frigate-models/facedet              /config/model_cache/facedet",
+    "  ln -sfn %%PREFIX%%/share/frigate-models/yolov9_license_plate /config/model_cache/yolov9_license_plate",
+    "  ln -sfn %%PREFIX%%/share/frigate-models/paddleocr-onnx       /config/model_cache/paddleocr-onnx",
+    "",
+    "  # detector (config.yaml: detectors.yolo.path / labelmap_path):",
+    "  mkdir -p /usr/local/share/frigate/models",
+    "  ln -sfn %%PREFIX%%/share/frigate-models/yolo11n_q8.onnx  /usr/local/share/frigate/models/yolo11n_q8.onnx",
+    "  ln -sfn %%PREFIX%%/share/frigate-models/labelmap.txt     /usr/local/share/frigate/models/labelmap.txt",
+    "",
+    "Then restart Frigate (and frigate_faced if installed). Verify integrity",
+    "any time with:",
+    "",
+    "  cd %%PREFIX%%/share/frigate-models && sha256 -c MANIFEST.sha256"
+  ]
+}

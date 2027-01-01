@@ -15,6 +15,10 @@ go2rtc.yaml, миграции БД (с исправлением 006), стати
 - `config/config.yaml.example` — конфиг (детектор ncnn, камера doroga, audio_transcription выключен)
 - `migrations/` — миграции БД из pkg (006 исправлена: индекс по `objects`, а не по несуществующему `regions`)
 - `ports/` — локальные FreeBSD-порты для зависимостей, отсутствующих в pkg
+  (включая `ports/multimedia/frigate-models` — готовые модели, см. ниже)
+- `face-daemon/` — внешний демон распознавания лиц и номеров (schema B,
+  без изменений в коде Frigate): `frigate_face_daemon.py`, `frigate_faced.rc`,
+  `frigate_faced.yaml`, README с описанием пайплайнов
 - `scripts/` — скрипты установки, executed inside jail
 
 ## Порядок установки (внутри jail)
@@ -45,8 +49,9 @@ UI: `http://192.168.0.40:8971`.
 
 | Модуль | Решение |
 |---|---|
-| opencv | pkg `py312-opencv-python-headless` 5.1.0 (native; пин frigate 4.11 — API совместим, проверен импортом) |
-| numpy | pkg 2.4.6 (на .9 работает 1.26.4; выбран pkg-вариант осознанно) |
+| opencv | pkg `opencv-4.14.0_2` (официальный, с contrib face: `cv2.face.FaceDetectorYN` работает; вариант `py312-opencv-python-headless` 5.1.0 удалён, `ONNX: off` в его сборке — только backend ORT, импортёр моделей YuNet от этого не зависит) |
+| numpy | pkg 2.4.6 (системный; venv переведён на него без pip: каталог numpy 1.26.4 отключён переименованием, rollback = вернуть имя) |
+| py312-ai-edge-litert | pkg (РЕАЛЬНЫЙ, не заглушка): нужен для facenet.tflite в face-пайплайне Frigate и демона |
 | pydantic v2 | pkg `py312-pydantic-core` + pip `pydantic==2.14.*` `--no-deps` |
 | fastapi/starlette/uvicorn | версии из pkg (0.165/1.10/0.57) |
 | norfair, ws4py, titlecase, filterpy, rich, zeep, pywebpush, py-vapid, http-ece | pip (точные версии, чистый Python) |
@@ -56,7 +61,7 @@ UI: `http://192.168.0.40:8971`.
 | ncnn | системный пакет/сборка из `frigate-vulkan` (без wheel в venv); прод-детектор: `ncnn-rs` (нативный Rust-порт, https://github.com/dendem1980/ncnn-rs , разворачивается из `/root/ncnn-rust`, модуль `frigate_ncnn_py`, type `ncnn-rs` в config.yaml) |
 | sherpa_onnx | системный порт/pkg `py312-sherpa-onnx` (без stub) |
 | onnxruntime, librosa, soundfile, starlette-context, regex, filelock, matplotlib, pygments, markdown-it-py, httpx, attrs, isodate, lxml, platformdirs, requests-toolbelt, requests-file, packaging, tqdm, huggingface-hub, tokenizers, safetensors, accelerate | pkg |
-| tflite_runtime, ai_edge_litert | заглушки (ленивые импорты, не нужны для ncnn-пути); реальный fallback-путь: pkg `py312-ai-edge-litert` |
+| tflite_runtime | заглушка (ленивый импорт; реальный runtime — `py312-ai-edge-litert`, см. выше) |
 | YAMNet (audio detection) | onnxruntime-primary: `/cpu_audio_model.onnx` (HF `zeropointnine/yamnet-onnx`), fallback tflite; пропатчен `events/audio.py` |
 | tensorflow | не ставится (только ленивый импорт в обучении классификаторов) |
 | go2rtc | сборка из исходников в jail (`go build`, web UI встроен из `www/`) |
@@ -71,6 +76,61 @@ UI: `http://192.168.0.40:8971`.
 - `events/audio.py` — YAMNet через onnxruntime (primary) с tflite fallback
 - `detectors/plugins/ncnn.py` — `NCNN_FORCE_CPU=1` (llvmpipe Vulkan непригоден по скорости); ленивый импорт wheel (OMP #13 при fork)
 - `detectors/plugins/ncnn_rs.py` — новый тип детектора `ncnn-rs` (адаптер над `frigate_ncnn_py`)
+
+## Модельный стек: порт `frigate-models`
+
+Все рабочие модели лежат готовым distfile и ставятся портом
+`ports/multimedia/frigate-models` (без pip, без ручных скачиваний):
+
+- `yolo11n_q8.onnx` + `labelmap.txt` — прод-детектор Frigate
+  (INT8 YOLO11n, ~35 fps на 352x288 @ E5-2620 v2, 4 потока; вход кратен 32,
+  нормализация /255);
+- `facedet/` — YuNet ONNX + facenet.tflite + landmarkdet.yaml
+  (пайплайн лиц Frigate, читается из `MODEL_CACHE_DIR`);
+- `yolov9_license_plate/` — детектор номеров YOLOv9 256px (LPR-демон);
+- `paddleocr-onnx/` — PaddleOCR (recognition_v4 + CTC) для распознавания
+  символов номера.
+
+Whisper/sherpa-onnx (~950 МБ) сознательно исключены.
+
+Установка на новой системе:
+
+```sh
+# 1. distfile (156 МБ) — положить в каталог distfiles портов
+#    (sha256 = 7fc82c85959696dfab42d2d8b1061681519a81f5daf71c2ad8fb0abe28fc673f)
+cp frigate-models-20270101.tar.gz /usr/ports/distfiles/
+
+# 2. собрать и установить порт
+cp -R deploy/ports/multimedia/frigate-models /usr/ports/multimedia/
+cd /usr/ports/multimedia/frigate-models && make package install
+
+# 3..symlink'и в рабочие каталоги (полный список — в pkg-message):
+ln -sfn /usr/local/share/frigate-models/facedet              /config/model_cache/facedet
+ln -sfn /usr/local/share/frigate-models/yolov9_license_plate /config/model_cache/yolov9_license_plate
+ln -sfn /usr/local/share/frigate-models/paddleocr-onnx       /config/model_cache/paddleocr-onnx
+mkdir -p /usr/local/share/frigate/models
+ln -sfn /usr/local/share/frigate-models/yolo11n_q8.onnx  /usr/local/share/frigate/models/yolo11n_q8.onnx
+ln -sfn /usr/local/share/frigate-models/labelmap.txt     /usr/local/share/frigate/models/labelmap.txt
+```
+
+В `config.yaml` детектор указывает на
+`/usr/local/share/frigate/models/yolo11n_q8.onnx` и
+`/usr/local/share/frigate/models/labelmap.txt`.
+
+## Face/LPR демон (schema B)
+
+Внешний сервис `frigate_faced` (один демон, две pipeline: `face` и `lpr`)
+работает поверх Frigate через REST API и не меняет его код:
+
+- события с детект-стрима → дамон тянет кадры hi-res из архива записей
+  (`doroga_lpr`, 2560x1440), кропает объект;
+- `face`: YuNet (детекция) + FaceNet (эмбеддинг) → `sub_label` через API;
+- `lpr`: YOLOv9 (детекция номера) + PaddleOCR → `recognized_license_plate`
+  через API.
+
+Установка: `deploy/face-daemon/` (файл демона, rc.d-скрипт, пример конфига,
+README с описанием пайплайнов и API-эндпоинтов). Модели — из порта
+`frigate-models` (см. выше).
 
 ## Важно
 
