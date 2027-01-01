@@ -13,29 +13,29 @@ RUN_DEPENDS=	ffmpeg:multimedia/ffmpeg \
 		nginx:www/nginx \
 		lib/libopencv_core.so:graphics/opencv \
 		${PYTHON_PKGNAMEPREFIX}numpy>=2.0:math/py-numpy@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}scipy:math/py-scipy@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}scipy:science/py-scipy@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}pillow:graphics/py-pillow@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}av:misc/py-av@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}av:multimedia/py-av@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}fastapi:www/py-fastapi@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}starlette:www/py-starlette@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}uvicorn:www/py-uvicorn@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}slowapi:security/py-slowapi@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}slowapi:www/py-slowapi@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}joserfc:security/py-joserfc@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}cryptography:security/py-cryptography@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}aiohttp:www/py-aiohttp@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}websockets:net/py-websockets@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}websockets:devel/py-websockets@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}uvloop:devel/py-uvloop@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}httptools:www/py-httptools@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}pydantic-core:devel/py-pydantic-core@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}pathvalidate:textproc/py-pathvalidate@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}pathvalidate:devel/py-pathvalidate@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}markupsafe:textproc/py-markupsafe@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}multipart:www/py-multipart@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}multipart:devel/py-multipart@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}peewee:databases/py-peewee@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}peewee_migrate:databases/py-peewee-migrate@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}prometheus-client:metrics/py-prometheus-client@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}peewee_migrate:databases/py-peewee_migrate@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}prometheus-client:net-mgmt/py-prometheus-client@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}ciso8601:devel/py-ciso8601@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}rapidfuzz:textproc/py-rapidfuzz@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}shapely:math/py-shapely@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}rapidfuzz:devel/py-rapidfuzz@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}shapely:devel/py-shapely@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}pyclipper:math/py-pyclipper@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}pytz:devel/py-pytz@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}psutil:sysutils/py-psutil@${PY_FLAVOR} \
@@ -44,25 +44,25 @@ RUN_DEPENDS=	ffmpeg:multimedia/ffmpeg \
 		${PYTHON_PKGNAMEPREFIX}orjson:devel/py-orjson@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}msgpack:devel/py-msgpack@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}pandas:math/py-pandas@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}pyzmq:devel/py-pyzmq@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}pyzmq:net/py-pyzmq@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}setproctitle:devel/py-setproctitle@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}ruamel.yaml:devel/py-ruamel.yaml@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}tzlocal:devel/py-tzlocal@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}unidecode:textproc/py-unidecode@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}unidecode:converters/py-unidecode@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}click:devel/py-click@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}aiofiles:devel/py-aiofiles@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}onnxruntime:misc/py-onnxruntime@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}librosa:audio/py-librosa@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}soundfile:audio/py-soundfile@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}soundfile:audio/py-SoundFile@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}paho-mqtt:net/py-paho-mqtt@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}starlette-context:www/py-starlette-context@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}regex:textproc/py-regex@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}filelock:devel/py-filelock@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}filelock:sysutils/py-filelock@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}matplotlib:math/py-matplotlib@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}httpx:www/py-httpx@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}attrs:devel/py-attrs@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}isodate:textproc/py-isodate@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}lxml:textproc/py-lxml@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}isodate:devel/py-isodate@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}lxml:devel/py-lxml@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}platformdirs:devel/py-platformdirs@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}requests-toolbelt:www/py-requests-toolbelt@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}requests-file:www/py-requests-file@${PY_FLAVOR} \
