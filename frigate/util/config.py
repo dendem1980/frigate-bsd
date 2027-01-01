@@ -54,6 +54,10 @@ def resolve_ffmpeg_path(path: str, binary: str = "ffmpeg") -> str:
     else:
         return f"{path}/bin/{binary}"
 
+    if not version:
+        # Native (non-docker) install: no bundled ffmpeg tree, fall back to
+        # the system binary on PATH (mirrors frigate/util/media.py).
+        return shutil.which(binary) or binary
     return f"/usr/lib/ffmpeg/{version}/bin/{binary}"
 
 
