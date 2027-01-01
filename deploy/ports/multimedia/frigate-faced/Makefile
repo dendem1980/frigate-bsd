@@ -43,6 +43,6 @@ do-install:
 	@cd ${DAEMONDIR} && ${INSTALL_DATA} frigate_faced.yaml \
 		${STAGEDIR}${PREFIX}/etc/
 	@${INSTALL_SCRIPT} ${FILESDIR}/frigate_faced.rc \
-		${STAGEDIR}${PREFIX}/etc/rc.d/
+		${STAGEDIR}${PREFIX}/etc/rc.d/frigate_faced
 
 .include <bsd.port.mk>

@@ -105,8 +105,8 @@ do-install:
 	@cd ${WRKDIR}/frigate-bsd-* && \
 		${COPYTREE_SHARE} frigate ${STAGEDIR}${PYTHON_SITELIBDIR}
 	@cd ${WRKDIR}/frigate-bsd-* && ${MKDIR} \
-		${STAGEDIR}${PREFIX}/share/frigate/migrations && \
-		${COPYTREE_SHARE} migrations ${STAGEDIR}${PREFIX}/share/frigate/migrations && \
+		${STAGEDIR}${PREFIX}/share/frigate && \
+		${COPYTREE_SHARE} migrations ${STAGEDIR}${PREFIX}/share/frigate && \
 		${INSTALL_DATA} labelmap.txt audio-labelmap.txt \
 		${STAGEDIR}${PREFIX}/share/frigate/
 	@${MKDIR} ${STAGEDIR}${PREFIX}/etc/frigate
