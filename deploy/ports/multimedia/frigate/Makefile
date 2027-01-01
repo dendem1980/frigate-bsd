@@ -1,5 +1,6 @@
 PORTNAME=	frigate
 DISTVERSION=	0.18.3
+PORTREVISION=	1
 CATEGORIES=	multimedia python
 
 MAINTAINER=	ports@FreeBSD.org

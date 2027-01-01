@@ -73,6 +73,19 @@ audio_transcription:
 #    - pattern: 'x'
 #      replacement: 'Х'
 
+# Нативное распознавание лиц (штатный face-pайплайн Frigate, без демона).
+# Модели YuNet/FaceNet уже в порту frigate-models (facedet/). Landmark-
+# выравнивание делает fallback YuNetFacemark (в opencv из ports нет cv2.face).
+# Лица регистрируются через API /faces/<name>/{create,register} и хранятся
+# в /media/frigate/clips/faces/<name>/*.webp. Проверено: enrolled лицо
+# -> score 1.0, чужое -> unknown (score 0.0).
+#face_recognition:
+#  enabled: true
+#  model_size: small        # small -> FaceNet (facenet.tflite)
+#  unknown_score: 0.8       # ниже порог -> sub_label "unknown"
+#  detection_threshold: 0.7
+#  blur_confidence_filter: true
+
 detectors:
   ncnn:
     type: ncnn
@@ -106,6 +119,10 @@ cameras:
     # audio detection (YAMNet, модель из порта frigate-models)
     audio:
       enabled: true
+    # нативное распознавание лиц на детект-стриме этой камеры
+    # (требуется глобальный face_recognition.enabled: true)
+    #face_recognition:
+    #  enabled: true
     live:
       streams:
         Stream 1: doroga_1

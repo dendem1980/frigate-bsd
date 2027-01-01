@@ -78,6 +78,10 @@ UI: `http://192.168.0.40:8971`.
 - `events/audio.py` — YAMNet через onnxruntime (primary) с tflite fallback
 - `detectors/plugins/ncnn.py` — `NCNN_FORCE_CPU=1` (llvmpipe Vulkan непригоден по скорости); ленивый импорт wheel (OMP #13 при fork)
 - `detectors/plugins/ncnn_rs.py` — новый тип детектора `ncnn-rs` (адаптер над `frigate_ncnn_py`)
+- `data_processing/common/face/model.py` — `classify()` приводит score к `float`
+  (`np.float32` не сериализуется в JSON; иначе `/faces/recognize` и realtime
+  face-pайплайн падают с `TypeError: Object of type float32 is not JSON
+  serializable` и роняют поток embeddings_maintainer)
 
 ## Модельный стек: порт `frigate-models`
 
@@ -290,6 +294,68 @@ cameras:
 dedicated-LPR создаёт отдельные события `license_plate` на `type: lpr`
 камере. Если дублирование OCR не нужно — отключить LPR-пайплайн у демона
 или `lpr.enabled` у соответствующей камеры.
+
+## Нативное распознавание лиц (без демона)
+
+Frigate 0.18.3 умеет распознавать лица сам: YuNet (детекция лица) +
+FaceNet (эмбеддинг) + сопоставление с enrolled-лицами из `FACE_DIR`
+(`/media/frigate/clips/faces/<name>/*.webp`). Код не менялся (кроме фикса
+`float32` в `classify()`, см. раздел «Патчи FreeBSD»). Зависимости уже в
+порте `multimedia/frigate` (`py312-opencv` с `cv2.FaceDetectorYN`,
+`ai_edge_litert` для `facenet.tflite`), модели — в порте `frigate-models`
+(каталог `facedet/`: `facedet.onnx`, `facenet.tflite`, `landmarkdet.yaml`;
+при установке symlink'аются в `/config/model_cache`). Скачивание с
+GitHub/HuggingFace на этапе работы не требуется.
+
+Включение в `config.yaml` (глобально + на камере):
+
+```yaml
+face_recognition:
+  enabled: true
+  model_size: small        # small -> FaceNet (facenet.tflite)
+  unknown_score: 0.8       # ниже -> sub_label "unknown"
+  detection_threshold: 0.7
+  blur_confidence_filter: true
+cameras:
+  doroga:
+    face_recognition:
+      enabled: true
+```
+
+Регистрация и проверка (API, `remote-role: admin`):
+
+```sh
+# создать имя и зарегистрировать лицо (несколько фото)
+curl -H "remote-user: admin" -H "remote-role: admin" \
+  -X POST http://127.0.0.1:5001/faces/<name>/create
+curl -H "remote-user: admin" -H "remote-role: admin" \
+  -F "file=@photo.jpg" http://127.0.0.1:5001/faces/<name>/register
+# распознать лицо на фото
+curl -H "remote-user: admin" -H "remote-role: admin" \
+  -F "file=@photo.jpg" http://127.0.0.1:5001/faces/recognize
+# список enrolled-лиц
+curl -H "remote-user: admin" -H "remote-role: admin" http://127.0.0.1:5001/faces
+```
+
+Замечания:
+- Landmark-детектор: в opencv из ports нет `cv2.face` (opencv-contrib),
+  поэтому выравнивание лица делает fallback-класс `YuNetFacemark`
+  (5 точек YuNet, центр глаз) — он уже в vendored-коде и работает.
+- `facenet.tflite` выполняется через `ai_edge_litert` (порт
+  `devel/py-ai-edge-litert` из `deploy/ports/`), не через tflite_runtime.
+- первое распознавание после регистрации/старта может вернуть
+  «No face was recognized»: эмбеддинги enrolled-лиц строятся в фоне
+  (`build()` асинхронный); повторный запрос уже даёт результат.
+- проверка в jail 106 (2027-01-01): зачисленное лицо `test_obama`
+  распознано (`score 1.0`), чужое лицо (Merkel) — `unknown` (`score 0.0`),
+  поток `embeddings_manager` работает без `float32`-ошибок.
+
+Взаимодействие с демоном: нативный face-pайплайн и `frigate_faced`
+(schema B) дублируют друг друга. Демон нужен, когда детект-стрим низкого
+разрешения (лица ~15 px не распознаются); нативный пайплайн работает по
+кадрам детект-стрима. Если оставляют нативный face — отключить у демона
+pipeline `face` (или не запускать `frigate_faced`), чтобы не было двойной
+записи `sub_label`.
 
 ## Face/LPR демон (schema B)
 
