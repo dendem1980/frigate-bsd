@@ -23,7 +23,7 @@ load_rc_config $name
 
 command=/usr/sbin/daemon
 procname=%%PYTHON_CMD%%
-command="-p /var/run/frigate.pid -o /var/log/frigate/frigate/current -m 3 %%PREFIX%%/bin/frigate"
+command_args="-p /var/run/frigate.pid -o /var/log/frigate/frigate/current -m 3 %%PREFIX%%/bin/frigate"
 pidfile=/var/run/frigate.pid
 
 start_precmd=frigate_precmd
