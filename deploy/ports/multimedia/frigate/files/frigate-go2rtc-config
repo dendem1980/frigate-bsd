@@ -1,0 +1,306 @@
+#!%%PYTHON_CMD%%
+"""Generate the go2rtc config file from the frigate config.
+
+Native counterpart of docker/main/rootfs/usr/local/go2rtc/create_config.py:
+reads the `go2rtc` section of the frigate config, applies the same defaults
+and security filtering, and writes the config file the go2rtc service runs
+with. Called by the frigate launcher on every start, so the go2rtc config
+never has to be maintained by hand.
+"""
+
+import argparse
+import os
+import subprocess
+import sys
+from io import StringIO
+from typing import Any
+
+from ruamel.yaml import YAML
+
+from frigate.config.env import substitute_frigate_vars
+from frigate.const import BIRDSEYE_PIPE
+from frigate.ffmpeg_presets import parse_preset_hardware_acceleration_encode
+from frigate.util.config import (
+    find_config_file,
+    is_valid_ffmpeg_path,
+    resolve_ffmpeg_path,
+)
+from frigate.util.services import (
+    apply_go2rtc_ffmpeg_config,
+    is_go2rtc_arbitrary_exec_allowed,
+    is_restricted_go2rtc_source,
+)
+
+yaml = YAML()
+
+DEFAULT_CONFIG_OUT = "/usr/local/etc/go2rtc.yaml"
+DEFAULT_RESTART_SERVICE = "go2rtc"
+
+
+def load_frigate_config(config_file: str) -> dict[str, Any]:
+    """Load the frigate config file (yaml or json)."""
+    # same fallback as find_config_file: config.yml -> config.yaml
+    if not os.path.isfile(config_file) and config_file.endswith(".yml"):
+        config_file = config_file.replace("yml", "yaml")
+
+    if config_file.endswith(".json"):
+        import json
+
+        with open(config_file) as f:
+            return json.loads(f.read())
+
+    with open(config_file) as f:
+        return yaml.load(f.read()) or {}
+
+
+def build_go2rtc_config(config: dict[str, Any]) -> dict[str, Any]:
+    """Build the go2rtc config dict from the frigate config."""
+    go2rtc_config: dict[str, Any] = dict(config.get("go2rtc") or {})
+
+    # Need to enable CORS for go2rtc so the frigate integration / card work
+    if go2rtc_config.get("api") is None:
+        go2rtc_config["api"] = {"origin": "*"}
+    elif go2rtc_config["api"].get("origin") is None:
+        go2rtc_config["api"]["origin"] = "*"
+
+    # ensure there is a default webrtc config
+    if go2rtc_config.get("webrtc") is None:
+        go2rtc_config["webrtc"] = {}
+
+    if go2rtc_config["webrtc"].get("candidates") is None:
+        default_candidates = []
+        internal_candidate = os.environ.get(
+            "FRIGATE_GO2RTC_WEBRTC_CANDIDATE_INTERNAL"
+        )
+        if internal_candidate is not None:
+            default_candidates.append(internal_candidate)
+        # default stun server so webrtc can work
+        default_candidates.append("stun:8555")
+        go2rtc_config["webrtc"]["candidates"] = default_candidates
+
+    if go2rtc_config.get("rtsp", {}).get("username") is not None:
+        go2rtc_config["rtsp"]["username"] = substitute_frigate_vars(
+            go2rtc_config["rtsp"]["username"]
+        )
+
+    if go2rtc_config.get("rtsp", {}).get("password") is not None:
+        go2rtc_config["rtsp"]["password"] = substitute_frigate_vars(
+            go2rtc_config["rtsp"]["password"]
+        )
+
+    # ensure ffmpeg path is set correctly
+    path = config.get("ffmpeg", {}).get("path", "default")
+    if not is_valid_ffmpeg_path(path):
+        print(
+            "[ERROR] ffmpeg path contains spaces, quotes or shell characters, "
+            "using the default ffmpeg instead.",
+            file=sys.stderr,
+        )
+    ffmpeg_path = resolve_ffmpeg_path(path, "ffmpeg")
+
+    for key in apply_go2rtc_ffmpeg_config(go2rtc_config, ffmpeg_path):
+        print(
+            f"[ERROR] go2rtc option '{key}' was ignored because it is disabled "
+            "by default for security. Set GO2RTC_ALLOW_ARBITRARY_EXEC=true to "
+            "enable arbitrary exec.",
+            file=sys.stderr,
+        )
+
+    # expand {FRIGATE_*} variables in stream sources and drop restricted
+    # sources unless arbitrary exec is explicitly allowed (docker parity)
+    for name in list(go2rtc_config.get("streams", {})):
+        stream = go2rtc_config["streams"][name]
+
+        if isinstance(stream, str):
+            try:
+                formatted_stream = substitute_frigate_vars(stream)
+                if is_restricted_go2rtc_source(formatted_stream):
+                    print(
+                        f"[ERROR] Stream '{name}' uses a restricted source "
+                        "(echo/expr/exec or ${VAR}) which is disabled by default "
+                        "for security. Set GO2RTC_ALLOW_ARBITRARY_EXEC=true to "
+                        "enable arbitrary exec sources.",
+                        file=sys.stderr,
+                    )
+                    del go2rtc_config["streams"][name]
+                    continue
+                go2rtc_config["streams"][name] = formatted_stream
+            except KeyError as e:
+                print(
+                    "[ERROR] Invalid substitution, see "
+                    "https://docs.frigate.video/configuration/restream#advanced-restream-configurations "
+                    "for more info.",
+                    file=sys.stderr,
+                )
+                sys.exit(e)
+
+        elif isinstance(stream, list):
+            filtered_streams = []
+            for i, stream_item in enumerate(stream):
+                try:
+                    formatted_stream = substitute_frigate_vars(stream_item)
+                    if is_restricted_go2rtc_source(formatted_stream):
+                        print(
+                            f"[ERROR] Stream '{name}' item {i + 1} uses a "
+                            "restricted source (echo/expr/exec or ${VAR}) which "
+                            "is disabled by default for security. Set "
+                            "GO2RTC_ALLOW_ARBITRARY_EXEC=true to enable "
+                            "arbitrary exec sources.",
+                            file=sys.stderr,
+                        )
+                        continue
+                    filtered_streams.append(formatted_stream)
+                except KeyError:
+                    print(
+                        "[ERROR] Invalid substitution, see "
+                        "https://docs.frigate.video/configuration/restream#advanced-restream-configurations "
+                        "for more info.",
+                        file=sys.stderr,
+                    )
+                    sys.exit(1)
+
+            if filtered_streams:
+                go2rtc_config["streams"][name] = filtered_streams
+            else:
+                print(
+                    f"[ERROR] Stream '{name}' was removed because all sources "
+                    "were restricted (echo/expr/exec or ${VAR}). Set "
+                    "GO2RTC_ALLOW_ARBITRARY_EXEC=true to enable arbitrary exec "
+                    "sources.",
+                    file=sys.stderr,
+                )
+                del go2rtc_config["streams"][name]
+
+        elif isinstance(stream, dict):
+            # The map form lets go2rtc resolve the source recursively, which
+            # can only be backed by an exec source, so it cannot be allowed
+            # unless arbitrary exec is explicitly enabled.
+            if not is_go2rtc_arbitrary_exec_allowed():
+                print(
+                    f"[ERROR] Stream '{name}' uses a dynamic source format "
+                    "which is disabled by default for security. Set "
+                    "GO2RTC_ALLOW_ARBITRARY_EXEC=true to enable arbitrary exec "
+                    "sources.",
+                    file=sys.stderr,
+                )
+                del go2rtc_config["streams"][name]
+
+    # add birdseye restream stream if enabled
+    if config.get("birdseye", {}).get("restream", False):
+        birdseye: dict[str, Any] = config.get("birdseye")
+        input = (
+            f"-f rawvideo -pix_fmt yuv420p "
+            f"-video_size {birdseye.get('width', 1280)}x{birdseye.get('height', 720)} "
+            f"-r 10 -i {BIRDSEYE_PIPE}"
+        )
+        ffmpeg_cmd = (
+            f"exec:{parse_preset_hardware_acceleration_encode(ffmpeg_path, config.get('ffmpeg', {}).get('hwaccel_args', ''), input, '-rtsp_transport tcp -f rtsp {output}')}"
+        )
+
+        if go2rtc_config.get("streams"):
+            go2rtc_config["streams"]["birdseye"] = ffmpeg_cmd
+        else:
+            go2rtc_config["streams"] = {"birdseye": ffmpeg_cmd}
+
+    return go2rtc_config
+
+
+def go2rtc_running() -> bool:
+    """Check whether a go2rtc process is running."""
+    import psutil
+
+    for proc in psutil.process_iter(["name"]):
+        try:
+            if proc.info["name"] == "go2rtc":
+                return True
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    return False
+
+
+def restart_go2rtc(service: str) -> None:
+    """Restart the go2rtc service so it picks up the new config."""
+    if not go2rtc_running():
+        print("go2rtc is not running; it will use the config on next start")
+        return
+    result = subprocess.run(
+        ["service", service, "onerestart"], capture_output=True, text=True
+    )
+    if result.returncode != 0:
+        print(
+            f"[ERROR] failed to restart {service}: {result.stderr.strip()}",
+            file=sys.stderr,
+        )
+        sys.exit(result.returncode)
+    print(f"restarted {service}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--config",
+        help="frigate config file (default: $CONFIG_FILE or the standard location)",
+    )
+    parser.add_argument(
+        "--out",
+        default=os.environ.get("GO2RTC_CONFIG_FILE", DEFAULT_CONFIG_OUT),
+        help="go2rtc config file to write (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--restart-go2rtc",
+        action="store_true",
+        help="restart the go2rtc service when the generated config changed",
+    )
+    parser.add_argument(
+        "--restart-service",
+        default=DEFAULT_RESTART_SERVICE,
+        help="rc service name to restart (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--quiet", action="store_true", help="do not print status messages"
+    )
+    args = parser.parse_args()
+
+    config_file = args.config or os.environ.get("CONFIG_FILE") or find_config_file()
+
+    try:
+        config = load_frigate_config(config_file)
+    except FileNotFoundError:
+        print(f"[ERROR] frigate config not found: {config_file}", file=sys.stderr)
+        return 1
+    except Exception as e:
+        print(f"[ERROR] failed to parse {config_file}: {e}", file=sys.stderr)
+        return 1
+
+    go2rtc_config = build_go2rtc_config(config)
+
+    buf = StringIO()
+    yaml.dump(go2rtc_config, buf)
+    new_content = buf.getvalue()
+
+    old_content = None
+    if os.path.isfile(args.out):
+        with open(args.out) as f:
+            old_content = f.read()
+
+    if old_content == new_content:
+        if not args.quiet:
+            print(f"go2rtc config unchanged: {args.out}")
+        return 0
+
+    tmp_path = f"{args.out}.tmp"
+    with open(tmp_path, "w") as f:
+        f.write(new_content)
+    os.replace(tmp_path, args.out)
+
+    if not args.quiet:
+        print(f"wrote {args.out}")
+
+    if args.restart_go2rtc:
+        restart_go2rtc(args.restart_service)
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

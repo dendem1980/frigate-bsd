@@ -1,4 +1,5 @@
 bin/frigate
+bin/frigate-go2rtc-config
 etc/rc.d/frigate
 etc/frigate/config.yaml.sample
 share/frigate/labelmap.txt

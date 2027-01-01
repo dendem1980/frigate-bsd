@@ -9,15 +9,24 @@ set -e
 FRIGATE_HOME=${FRIGATE_CONFIG:-/config}
 export HOME="$FRIGATE_HOME"
 export PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin
-export LD_LIBRARY_PATH=%%PREFIX%%/lib
+export LD_LIBRARY_PATH=/usr/local/lib
 mkdir -p "$FRIGATE_HOME" /media/frigate /var/log/frigate/frigate
 
 # Frigate expects these label maps at fixed absolute paths (upstream docker
 # layout); link them from the port datadir if missing.
 [ -e /audio-labelmap.txt ] || \
-	ln -sf %%PREFIX%%/share/frigate/audio-labelmap.txt /audio-labelmap.txt
+	ln -sf /usr/local/share/frigate/audio-labelmap.txt /audio-labelmap.txt
 [ -e /labelmap.txt ] || \
-	ln -sf %%PREFIX%%/share/frigate/labelmap.txt /labelmap.txt
+	ln -sf /usr/local/share/frigate/labelmap.txt /labelmap.txt
 
-cd %%PREFIX%%/share/frigate
-exec %%PYTHON_CMD%% -u -m frigate "$@"
+# Regenerate the go2rtc config from the frigate config (native counterpart of
+# docker's create_config.py). If the generated config changed and go2rtc is
+# running, the generator restarts it so restream sources stay in sync.
+if [ -x /usr/local/bin/frigate-go2rtc-config ]; then
+	/usr/local/bin/frigate-go2rtc-config \
+		--config "$FRIGATE_HOME/config.yml" --restart-go2rtc || \
+		echo "WARNING: go2rtc config generation failed" >&2
+fi
+
+cd /usr/local/share/frigate
+exec /usr/local/bin/python3.12 -u -m frigate "$@"

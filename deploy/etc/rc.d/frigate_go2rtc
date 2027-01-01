@@ -10,4 +10,23 @@ pidfile=/var/run/frigate_go2rtc.pid
 command_args="-p /var/run/frigate_go2rtc.pid -o /var/log/frigate/go2rtc/current -m 3 /usr/local/bin/go2rtc -c /etc/frigate/go2rtc.yaml"
 
 load_rc_config $name
+
+: ${frigate_go2rtc_enable="NO"}
+: ${frigate_config="/config"}
+
+start_precmd=frigate_go2rtc_precmd
+
+frigate_go2rtc_precmd() {
+	mkdir -p /var/log/frigate/go2rtc /etc/frigate
+	# go2rtc.yaml is generated from the frigate config (go2rtc section:
+	# streams, ffmpeg bin, defaults). Never edit /etc/frigate/go2rtc.yaml
+	# by hand, it is overwritten on every start.
+	if [ -x /usr/local/bin/frigate-go2rtc-config ]; then
+		/usr/local/bin/frigate-go2rtc-config \
+			--config "${frigate_config}/config.yml" \
+			--out /etc/frigate/go2rtc.yaml || \
+			echo "WARNING: go2rtc config generation failed" >&2
+	fi
+}
+
 run_rc_command "$1"

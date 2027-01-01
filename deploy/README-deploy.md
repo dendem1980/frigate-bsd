@@ -10,8 +10,10 @@ go2rtc.yaml, миграции БД (с исправлением 006), стати
 
 - `rc.d/frigate`, `rc.d/frigate_go2rtc` — rc.d сервисы (устанавливаются в `/etc/rc.d/`)
 - `nginx/nginx.conf` — nginx на порту 8971, `/api/` → 127.0.0.1:5001, `/ws` → websocket-апгрейд для UI, UI из `/usr/local/www/frigate`
-- `go2rtc/go2rtc.yaml` — базовый конфиг go2rtc (api 1984, rtsp 8554, webrtc 8555);
-  стримы камер frigate пушит сам через API
+- `go2rtc/go2rtc.yaml` — легаси-базовый конфиг go2rtc (api 1984, rtsp 8554,
+  webrtc 8555). В актуальной схеме НЕ используется вручную: go2rtc.yaml
+  генерируется автоматически из секции `go2rtc:` конфига frigate
+  (`bin/frigate-go2rtc-config`, см. раздел про порт `multimedia/frigate`)
 - `config/config.yaml.example` — конфиг (детектор ncnn, камера doroga, audio_transcription выключен)
 - `migrations/` — миграции БД из pkg (006 исправлена: индекс по `objects`, а не по несуществующему `regions`)
 - `ports/` — локальные FreeBSD-порты для зависимостей, отсутствующих в pkg
@@ -129,6 +131,8 @@ ln -sfn /usr/local/share/frigate-models/labelmap.txt     /usr/local/share/frigat
 - `share/frigate/{labelmap,audio-labelmap}.txt` — launcher симлинкует их в
   `/labelmap.txt` и `/audio-labelmap.txt` (абсолютные пути frigate),
 - `bin/frigate` — launcher (HOME=/config, mkdir /config /media/frigate, cd datadir),
+- `bin/frigate-go2rtc-config` — генератор go2rtc.yaml из секции `go2rtc:`
+  конфига frigate (нативный аналог docker `create_config.py`),
 - `etc/rc.d/frigate` — rc.d скрипт (`frigate_enable="YES"` в rc.conf),
 - `etc/frigate/config.yaml.sample` — пример конфига.
 
@@ -147,12 +151,38 @@ service frigate start
 `/media/frigate` (записи, скриншоты). Web UI и nginx — как в venv-схеме выше
 (порт ставит только backend).
 
+**REST API**: frigate слушает `127.0.0.1:5001` БЕЗ префикса `/api`
+(`/version`, `/events`, `/events/{id}/sub_label`,
+`/events/{id}/recognized_license_plate`); websocket — `127.0.0.1:5002`.
+nginx-конфиг из кита это учитывает: `location /api/` проксирует на
+`http://frigate_api/` со срезом префикса, т.е. `/api/version` снаружи =
+`/version` внутри. Для smoke-тестов изнутри jail достаточно заголовков
+`remote-user: admin` / `remote-role: admin` (внутренний порт доверенный).
+
 **go2rtc**: есть официальный порт `multimedia/go2rtc` (v1.11.0+, rc.d +
 `etc/go2rtc.yaml.sample`). В **quarterly** pkg-репо его НЕТ, в **latest**
 есть (проверено: go2rtc 1.11.0_1 ставится в jail 106). Порт frigate тянет
 его через OPTION `GO2RTC` (вкл. по умолчанию). Порядок запуска:
 `go2rtc` → `frigate` → `frigate_faced`. Живая сборка go2rtc 1.9.14 на .9
 остаётся, для новых установок — pkg из latest или сборка из дерева.
+
+**Конфиг go2rtc генерируется автоматически** (нативный аналог docker
+`create_config.py`): `bin/frigate-go2rtc-config` (ставится портом frigate)
+читает `/config/config.yaml`, берёт секцию `go2rtc:` (стримы, ffmpeg bin,
+дефолты api/webrtc), применяет те же security-фильтры источников
+(`is_restricted_go2rtc_source`, `apply_go2rtc_ffmpeg_config`, подстановка
+`{FRIGATE_*}`) и пишет go2rtc.yaml. Вызовы:
+
+- launcher `bin/frigate` — при каждом старте frigate, с `--restart-go2rtc`
+  (если конфиг изменился и go2rtc работает — делает `service go2rtc onerestart`);
+- `rc.d/frigate_go2rtc` (kit-вариант, конфиг `/etc/frigate/go2rtc.yaml`) —
+  в `start_precmd` перед запуском go2rtc.
+
+Итог: стримы и ffmpeg-путь для go2rtc задаются ТОЛЬКО в `go2rtc:`-секции
+конфига frigate; go2rtc.yaml вручную не правится и при изменении конфига
+frigate пересоздаётся сам. По умолчанию генератор пишет
+`/usr/local/etc/go2rtc.yaml` (путь официального go2rtc-порта), переопределяется
+`--out` / `GO2RTC_CONFIG_FILE`.
 
 **Смешение quarterly+latest**: в jail с обоими репо возможен конфликт
 `svt-av1-hdr` (latest) vs `svt-av1` (quarterly) — оба кладут
