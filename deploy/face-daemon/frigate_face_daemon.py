@@ -340,6 +340,15 @@ class FacePipeline:
             score_threshold=0.3,
             nms_threshold=0.3,
         )
+        # Small enrollment crops (frigate register saves tight ~92x76 faces)
+        # score below the lenient 0.3 threshold at native size; a x2 upscale
+        # lifts detection (measured 0.117 -> 0.375 on a real crop).
+        up = 1.0
+        if max(frame_bgr.shape[:2]) < 200:
+            up = 2.0
+            frame_bgr = cv2.resize(
+                frame_bgr, None, fx=up, fy=up, interpolation=cv2.INTER_CUBIC
+            )
         resized, scale = (
             (frame_bgr, 1.0)
             if frame_bgr.shape[0] <= MAX_DETECTION_HEIGHT
@@ -359,7 +368,7 @@ class FacePipeline:
         if faces is None or faces[1] is None or len(faces[1]) == 0:
             return None
         best = max(faces[1], key=lambda f: f[2] * f[3])
-        return (best[4:14].reshape(5, 2) / scale).astype(np.float32)
+        return (best[4:14].reshape(5, 2) / (scale * up)).astype(np.float32)
 
     def _align_by_landmarks(self, frame_bgr, landmarks):
         """Replicates frigate FaceRecognizer.align_face geometry, but the two

@@ -86,6 +86,25 @@ eye landmarks (same geometry, enrollment and matching are consistent).
 Best face crop is saved to `/media/frigate/clips/face-daemon/<event_id>.jpg`
 (best plate crop to `<event_id>_plate.jpg`).
 
+## OpenCV requirements (production swap 2027-01-01)
+
+Frigate core face recognition needs `cv2.face.createFacemarkLBF` (contrib
+`face` module) — the stock `py312-opencv-python-headless` pkg does not ship
+it. On .9 the local headless build was replaced with the **official
+`graphics/opencv` pkg (4.14.0_2)**, which includes contrib face and python
+3.12 bindings; its `ONNX: off` option is only the ONNX Runtime inference
+backend — the `.onnx` model importer (`FaceDetectorYN`/YuNet) is compiled
+unconditionally, so Frigate's face stack works. The frigate venv uses
+`--system-site-packages` and has no own cv2, so the system pkg is picked up
+directly. The venv also runs on the **system numpy 2.4.6** (the venv-local
+pip numpy 1.26.4 is disabled by renaming it to `_disabled_numpy-1.26.4`;
+reversible, no pip involved).
+
+Daemon enrollment note: frigate's `POST /faces/{name}/register` saves a tight
+face crop (~92×76); YuNet scores such crops below the lenient 0.3 threshold
+at native size. `_largest_face()` now upscales images with max dimension
+< 200 px by ×2 before detection (measured 0.117 → 0.375 on a real crop).
+
 ## Limits / notes
 
 - Result lands in the event **sub_label** (native UI field) ~5–30 s after
