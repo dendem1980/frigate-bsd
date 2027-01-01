@@ -20,6 +20,10 @@ EXTRACT_SUFX=	.whl
 
 USES=	python
 NO_ARCH=	yes
+WRKSRC=		${WRKDIR}
+
+do-build:
+	@${TRUE}
 
 do-install:
 	@${MKDIR} ${STAGEDIR}${PYTHON_SITELIBDIR}
