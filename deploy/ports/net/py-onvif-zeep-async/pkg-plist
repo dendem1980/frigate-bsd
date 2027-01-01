@@ -37,7 +37,7 @@
 %%PYTHON_SITELIBDIR%%/onvif/wsdl/recording.wsdl
 %%PYTHON_SITELIBDIR%%/onvif/wsdl/replay.wsdl
 %%PYTHON_SITELIBDIR%%/onvif/wsdl/r-2.xsd
-%%PYTHON_SITELIBDIR%%/onvif/wsdl/rw-2.xsd
+%%PYTHON_SITELIBDIR%%/onvif/wsdl/rw-2.wsdl
 %%PYTHON_SITELIBDIR%%/onvif/wsdl/search.wsdl
 %%PYTHON_SITELIBDIR%%/onvif/wsdl/types.xsd
 %%PYTHON_SITELIBDIR%%/onvif/wsdl/ws-addr.xsd
