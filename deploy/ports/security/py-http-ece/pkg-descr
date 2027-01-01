@@ -1,0 +1,2 @@
+http-ece implements Encrypted Content-Encoding for HTTP (RFC 8188),
+the payload encryption layer used by Web Push. Required by py-webpush.

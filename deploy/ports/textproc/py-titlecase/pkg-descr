@@ -1,0 +1,4 @@
+Python port of John Gruber's titlecase.pl.
+
+Converts a sentence to title case using a list of small words that
+should stay lowercase, proper noun handling, and acronym detection.

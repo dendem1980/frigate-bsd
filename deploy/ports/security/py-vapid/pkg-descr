@@ -1,0 +1,3 @@
+py-vapid is a Python implementation of the Voluntary Application
+Server Identification (VAPID) protocol, used for Web Push
+authentication. Required by Frigate for web push notifications.

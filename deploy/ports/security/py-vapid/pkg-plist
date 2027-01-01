@@ -1,0 +1,10 @@
+%%PYTHON_SITELIBDIR%%/py_vapid/__init__.py
+%%PYTHON_SITELIBDIR%%/py_vapid/jwt.py
+%%PYTHON_SITELIBDIR%%/py_vapid/main.py
+%%PYTHON_SITELIBDIR%%/py_vapid/utils.py
+%%PYTHON_SITELIBDIR%%/py_vapid/tests/test_vapid.py
+%%PYTHON_SITELIBDIR%%/py_vapid-1.9.6.dist-info/METADATA
+%%PYTHON_SITELIBDIR%%/py_vapid-1.9.6.dist-info/WHEEL
+%%PYTHON_SITELIBDIR%%/py_vapid-1.9.6.dist-info/entry_points.txt
+%%PYTHON_SITELIBDIR%%/py_vapid-1.9.6.dist-info/licenses/LICENSE
+%%PYTHON_SITELIBDIR%%/py_vapid-1.9.6.dist-info/RECORD

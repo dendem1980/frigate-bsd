@@ -1,0 +1,3 @@
+ws4py is a Python WebSocket library (server and client) implementing
+RFC 6455, with WSGI server integration used by Frigate for realtime
+event streams.

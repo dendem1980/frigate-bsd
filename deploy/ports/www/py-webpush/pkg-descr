@@ -1,0 +1,2 @@
+pywebpush is a Python library for sending Web Push notifications.
+Used by Frigate to push events to browsers.
