@@ -1,0 +1,4 @@
+norfair is a lightweight Python library for adding real-time
+multi-object tracking (DeepSORT-style) to any detector.
+
+Required by Frigate for object tracking (frigate.track.norfair_tracker).

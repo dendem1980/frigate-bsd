@@ -1,0 +1,5 @@
+filterpy is a collection of Python filters and Kalman filter variants
+(EKF, UKF, IMM, ensemble, fading memory, H-infinity, least squares,
+Bayes, Monte Carlo resampling, statistics helpers).
+
+Used by norfair for multi-object tracking.
