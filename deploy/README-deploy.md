@@ -64,7 +64,7 @@ UI: `http://192.168.0.40:8971`.
 | sherpa_onnx | системный порт/pkg `py312-sherpa-onnx` (без stub) |
 | onnxruntime, librosa, soundfile, starlette-context, regex, filelock, matplotlib, pygments, markdown-it-py, httpx, attrs, isodate, lxml, platformdirs, requests-toolbelt, requests-file, packaging, tqdm, huggingface-hub, tokenizers, safetensors, accelerate | pkg |
 | tflite_runtime | заглушка (ленивый импорт; реальный runtime — `py312-ai-edge-litert`, см. выше) |
-| YAMNet (audio detection) | onnxruntime-primary: `/cpu_audio_model.onnx` (HF `zeropointnine/yamnet-onnx`), fallback tflite; пропатчен `events/audio.py` |
+| YAMNet (audio detection) | onnxruntime-primary: `/cpu_audio_model.onnx` (модель из порта `frigate-models`, launcher симлинкует; первоисточник HF `zeropointnine/yamnet-onnx`), fallback tflite; пропатчен `events/audio.py` |
 | tensorflow | не ставится (только ленивый импорт в обучении классификаторов) |
 | go2rtc | сборка из исходников в jail (`go build`, web UI встроен из `www/`) |
 | веб-UI | сборка из `web/` в jail (node22, `vite build --base=/`) |
@@ -91,15 +91,18 @@ UI: `http://192.168.0.40:8971`.
   (пайплайн лиц Frigate, читается из `MODEL_CACHE_DIR`);
 - `yolov9_license_plate/` — детектор номеров YOLOv9 256px (LPR-демон);
 - `paddleocr-onnx/` — PaddleOCR (recognition_v4 + CTC) для распознавания
-  символов номера.
+  символов номера;
+- `cpu_audio_model.onnx` — YAMNet для audio detection (frigate ищет модель
+  по абсолютному пути `/cpu_audio_model.onnx`; launcher `bin/frigate`
+  симлинкует её из `/usr/local/share/frigate-models/`).
 
 Whisper/sherpa-onnx (~950 МБ) сознательно исключены.
 
 Установка на новой системе:
 
 ```sh
-# 1. distfile (156 МБ) — положить в каталог distfiles портов
-#    (sha256 = 7fc82c85959696dfab42d2d8b1061681519a81f5daf71c2ad8fb0abe28fc673f)
+# 1. distfile (170 МБ) — положить в каталог distfiles портов
+#    (sha256 = 3ef8062b81486c5f0601bc0b1704def3a86f47a232ecbdfe69907f833df79774)
 cp frigate-models-20270101.tar.gz /usr/ports/distfiles/
 
 # 2. собрать и установить порт
@@ -193,6 +196,27 @@ frigate пересоздаётся сам. По умолчанию генера�
 dendem-порт `devel/py-ai-edge-litert` (системный flatbuffers, офлайн
 distfile'ы litert-deps/litert-tflite). Копия порта: `deploy/ports/devel/`.
 Нужен для TFLite-детекторов (facenet.tflite демона лиц).
+
+## Audio detection (YAMNet)
+
+Включение: в `config.yaml` у камеры `audio.enabled: true` (+ опционально
+`listen:` с метками speech/bark, `min_volume`). Модель YAMNet ставится
+портом `frigate-models` как `cpu_audio_model.onnx`; launcher `bin/frigate`
+симлинкует её в `/cpu_audio_model.onnx` (путь захардкожен в
+`events/audio.py`, пропатченном под onnxruntime-backend). Метки:
+`/audio-labelmap.txt` (521 класс YAMNet, симлинк делает launcher).
+
+**HF 429 / блокировки**: не зависеть от huggingface.co на этапе установки.
+Схема: скачать `yamnet.onnx` (sha256
+`1510041dce24a2e9e84ec546807ac408ae496da6d1ed41bc3ccba649623f8e19`,
+16 093 603 байт, HF `zeropointnine/yamnet-onnx`) на сборочной машине,
+положить в distfile `frigate-models` (уже включён) либо раздать по локальному
+HTTP (pkgdist). Прямой fetch из jail к HF нестабилен (429/hangups).
+
+Проверка после рестарта frigate: в логе
+`Audio detection backend: onnxruntime (/cpu_audio_model.onnx)`,
+`Audio maintainer started for <cam>`, `Audio processor started`; у записи
+камеры должен быть audio-трек (`pcm_mulaw` и т.п.).
 
 ## Face/LPR демон (schema B)
 

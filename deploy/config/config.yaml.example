@@ -37,6 +37,9 @@ cameras:
     detect:
       width: 640
       height: 720
+    # audio detection (YAMNet, модель из порта frigate-models)
+    audio:
+      enabled: true
     live:
       streams:
         Stream 1: doroga_1

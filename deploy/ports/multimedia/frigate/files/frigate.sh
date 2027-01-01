@@ -19,6 +19,12 @@ mkdir -p "$FRIGATE_HOME" /media/frigate /var/log/frigate/frigate
 [ -e /labelmap.txt ] || \
 	ln -sf /usr/local/share/frigate/labelmap.txt /labelmap.txt
 
+# YAMNet audio-event model (events/audio.py hardcodes /cpu_audio_model.onnx);
+# shipped by multimedia/frigate-models as cpu_audio_model.onnx.
+if [ ! -e /cpu_audio_model.onnx ] && [ -e /usr/local/share/frigate-models/cpu_audio_model.onnx ]; then
+	ln -sf /usr/local/share/frigate-models/cpu_audio_model.onnx /cpu_audio_model.onnx
+fi
+
 # Regenerate the go2rtc config from the frigate config (native counterpart of
 # docker's create_config.py). If the generated config changed and go2rtc is
 # running, the generator restarts it so restream sources stay in sync.

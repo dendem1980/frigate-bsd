@@ -18,12 +18,15 @@ NO_BUILD=	yes
 NO_ARCH=	yes
 NO_WRKSUBDIR=	yes
 
-MODELSDIR=	${WRKDIR}/frigate-models-20270101
+# With NO_WRKSUBDIR the framework force-extracts into ${WRKSRC}
+# (= ${WRKDIR}/${PKGNAME}) even for a flat distfile.
+MODELSDIR=	${WRKSRC}
 
 do-install:
 	@${MKDIR} ${STAGEDIR}${PREFIX}/share/frigate-models
 	@cd ${MODELSDIR} && \
 		${INSTALL_DATA} yolo11n_q8.onnx labelmap.txt MANIFEST.sha256 \
+			cpu_audio_model.onnx \
 			${STAGEDIR}${PREFIX}/share/frigate-models/
 	@cd ${MODELSDIR}/facedet && \
 		${MKDIR} ${STAGEDIR}${PREFIX}/share/frigate-models/facedet && \

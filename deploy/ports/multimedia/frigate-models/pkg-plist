@@ -1,6 +1,7 @@
 share/frigate-models/MANIFEST.sha256
 share/frigate-models/labelmap.txt
 share/frigate-models/yolo11n_q8.onnx
+share/frigate-models/cpu_audio_model.onnx
 share/frigate-models/facedet/facedet.onnx
 share/frigate-models/facedet/facenet.tflite
 share/frigate-models/facedet/landmarkdet.yaml
