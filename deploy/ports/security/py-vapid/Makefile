@@ -8,9 +8,7 @@ COMMENT=	VAPID protocol implementation in Python
 WWW=		https://github.com/vapiers/py_vapid
 
 LICENSE=	MPL20
-LICENSE_NAME=	Mozilla Public License 2.0
 LICENSE_FILE=	${WRKSRC}/py_vapid-${PORTVERSION}.dist-info/licenses/LICENSE
-LICENSE_PERMS=	dist-mirror dist-sell pkg-mirror pkg-sell auto-accept
 
 RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}cryptography>=46:security/py-cryptography@${PY_FLAVOR}
 
