@@ -35,7 +35,7 @@ def migrate(migrator, database, fake=False, **kwargs):
         motion=pw.IntegerField(null=True),
     )
     migrator.sql(
-        'CREATE INDEX "recordings_activity" ON "recordings" ("camera", "start_time" DESC, "regions")'
+        'CREATE INDEX "recordings_activity" ON "recordings" ("camera", "start_time" DESC)'
     )
 
 
