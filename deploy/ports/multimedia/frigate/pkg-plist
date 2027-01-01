@@ -382,6 +382,7 @@ share/frigate/migrations/035_add_motion_heatmap.py
 %%PYTHON_SITELIBDIR%%/frigate/util/services.py
 %%PYTHON_SITELIBDIR%%/frigate/util/time.py
 %%PYTHON_SITELIBDIR%%/frigate/util/velocity.py
+%%PYTHON_SITELIBDIR%%/frigate/version.py
 %%PYTHON_SITELIBDIR%%/frigate/video/__init__.py
 %%PYTHON_SITELIBDIR%%/frigate/video/detect.py
 %%PYTHON_SITELIBDIR%%/frigate/video/ffmpeg.py
