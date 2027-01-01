@@ -15,6 +15,7 @@ RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}cryptography>=46:security/py-cryptography@${
 # upstream ships a wheel only (no sdist on PyPI)
 MASTER_SITES=	https://files.pythonhosted.org/packages/6b/46/8843d8e00eb4fcece8e12c109ecf5b17a3d4cc9355dab23c2585cb51ed3c/
 DISTNAME=	py_vapid-${PORTVERSION}-py2.py3-none-any
+EXTRACT_SUFX=	.whl
 
 USES=	python
 NO_ARCH=	yes
