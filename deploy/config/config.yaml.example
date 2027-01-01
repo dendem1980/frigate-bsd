@@ -7,6 +7,72 @@ auth:
 audio_transcription:
   enabled: false
 
+# Нативное распознавание номеров (штатный ALPR Frigate, без демона).
+# Модели PaddleOCR/YOLOv9 уже в порту frigate-models (model_cache).
+# PaddleOCR распознаёт латиницу: русские номера приходят латинскими
+# двойниками (A B E K M H O P C T Y X) и с пробелом между основной
+# частью и регионом. replace_rules нормализуют строку под кириллический
+# format. Проверено на кадре 2560x1440: "А123ВС 77" -> "А123ВС77".
+#lpr:
+#  enabled: true
+#  model_size: small
+#  detection_threshold: 0.7
+#  recognition_threshold: 0.7
+#  min_area: 1000
+#  format: '[АВЕКМНОРСТУХ]\d{3}[АВЕКМНОРСТУХ]{2}\d{2,3}'
+#  debug_save_plates: false   # true -> /media/frigate/clips/lpr/<cam>/<event>/
+#  replace_rules:
+#    - pattern: '\s+'
+#      replacement: ''
+#    - pattern: 'A'
+#      replacement: 'А'
+#    - pattern: 'B'
+#      replacement: 'В'
+#    - pattern: 'E'
+#      replacement: 'Е'
+#    - pattern: 'K'
+#      replacement: 'К'
+#    - pattern: 'M'
+#      replacement: 'М'
+#    - pattern: 'H'
+#      replacement: 'Н'
+#    - pattern: 'O'
+#      replacement: 'О'
+#    - pattern: 'P'
+#      replacement: 'Р'
+#    - pattern: 'C'
+#      replacement: 'С'
+#    - pattern: 'T'
+#      replacement: 'Т'
+#    - pattern: 'Y'
+#      replacement: 'У'
+#    - pattern: 'X'
+#      replacement: 'Х'
+#    - pattern: 'a'
+#      replacement: 'А'
+#    - pattern: 'b'
+#      replacement: 'В'
+#    - pattern: 'e'
+#      replacement: 'Е'
+#    - pattern: 'k'
+#      replacement: 'К'
+#    - pattern: 'm'
+#      replacement: 'М'
+#    - pattern: 'h'
+#      replacement: 'Н'
+#    - pattern: 'o'
+#      replacement: 'О'
+#    - pattern: 'p'
+#      replacement: 'Р'
+#    - pattern: 'c'
+#      replacement: 'С'
+#    - pattern: 't'
+#      replacement: 'Т'
+#    - pattern: 'y'
+#      replacement: 'У'
+#    - pattern: 'x'
+#      replacement: 'Х'
+
 detectors:
   ncnn:
     type: ncnn
@@ -44,6 +110,34 @@ cameras:
       streams:
         Stream 1: doroga_1
         Stream 2: doroga_2
+
+# Dedicated LPR-камера для штатного пайплайна без Frigate+ (secondary LPR):
+# type: lpr + lpr.enabled: true; license_plate НЕ добавлять в objects.track.
+# По документации Frigate для этой камеры detect.enabled: false и
+# objects.track: [], а область штампа времени закрывают motion.mask.
+#  doroga_lpr:
+#    enabled: true
+#    type: lpr
+#    lpr:
+#      enabled: true
+#    ffmpeg:
+#      inputs:
+#        - path: rtsp://127.0.0.1:8554/doroga_main
+#          input_args: preset-rtsp-restream
+#          roles:
+#            - detect
+#    detect:
+#      enabled: false
+#      width: 2560
+#      height: 1440
+#      fps: 2
+#    objects:
+#      track: []
+#    record:
+#      enabled: true
+#    live:
+#      streams:
+#        Main: doroga_main
 
 version: 0.18-0
 

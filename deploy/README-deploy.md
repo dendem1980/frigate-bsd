@@ -218,6 +218,79 @@ HTTP (pkgdist). Прямой fetch из jail к HF нестабилен (429/han
 `Audio maintainer started for <cam>`, `Audio processor started`; у записи
 камеры должен быть audio-трек (`pcm_mulaw` и т.п.).
 
+## Штатное распознавание номеров (нативный LPR, без демона)
+
+Frigate 0.18.3 умеет ALPR сам: YOLOv9-детектор номера + PaddleOCR
+(det/class/rec) для текста. Ничего в коде Frigate для этого не менялось;
+зависимости уже в порте `multimedia/frigate` (`py312-pyclipper`,
+`py312-rapidfuzz`, `py312-shapely`, `py312-onnxruntime`), модели — в порте
+`multimedia/frigate-models` (каталоги `paddleocr-onnx/` и
+`yolov9_license_plate/`; при установке symlink'аются в
+`/config/model_cache`). Скачивание с GitHub/HuggingFace на этапе работы
+не требуется.
+
+Включение в `config.yaml` (глобально + на камере):
+
+```yaml
+lpr:
+  enabled: true
+  model_size: small
+  detection_threshold: 0.7
+  recognition_threshold: 0.7
+  min_area: 1000
+  format: '[АВЕКМНОРСТУХ]\d{3}[АВЕКМНОРСТУХ]{2}\d{2,3}'
+  debug_save_plates: false
+  replace_rules:
+    - pattern: '\s+'
+      replacement: ''
+    - pattern: 'A'
+      replacement: 'А'
+    # ... B->В, E->Е, K->К, M->М, H->Н, O->О, P->Р, C->С, T->Т, Y->У, X->Х
+    # и при необходимости строчные варианты (полный блок — в
+    # config/config.yaml.example)
+cameras:
+  doroga_lpr:
+    type: lpr          # dedicated LPR-камера (secondary pipeline без Frigate+)
+    lpr:
+      enabled: true
+    # по документации Frigate для неё: detect.enabled: false,
+    # objects.track: [], motion.mask на область штампа времени
+```
+
+Замечания:
+- PaddleOCR обучен на латинице/китайском: российский номер он читает
+  латинскими двойниками и с пробелом (`A123BC 77`). Поэтому `replace_rules`
+  переводят двойники в кириллицу и убирают пробелы, а `format` проверяет уже
+  нормализованную строку. Без `replace_rules` кириллический `format` не
+  совпадёт с латинским выводом OCR.
+- Порт `frigate-models` содержит все 4 ONNX-файла и `ppocr_keys_v1.txt`;
+  для dedicated-камеры `license_plate` не добавляется в `objects.track`.
+- Отладка кропов: при `debug_save_plates: true` сохраняются только области
+  текста в `/media/frigate/clips/lpr/<camera>/<event_id>/`.
+
+Проверка в jail 106 (2027-01-01):
+- конфиг принят API (`GET /config`: `lpr.enabled True`, 25 replace_rules,
+  `doroga_lpr` enabled); `frigate.embeddings_manager` и
+  `frigate.process:doroga_lpr` подняты, модель-раннер LPR загружен;
+- прогон штатного пайплайна `LicensePlateProcessingMixin` (те же классы,
+  что в работающем Frigate: `_detect_license_plate` ->
+  `_process_license_plate` -> `_passes_plate_filters`) на кадрах 2560x1440
+  и 1280x720: синтетический номер «А123ВС 77» распознан как `А123ВС77`
+  (avg_conf 0.96/0.98) и прошёл `format`; на реальном фото «М556ВХ 159»
+  YOLOv9 нашёл номер, OCR уверенно прочитал основную часть `М556ВХ`
+  (0.97), но регион `159` остался отдельной группой из-за разной высоты
+  боксов текста (порог группировки 75%) — это особенность ракурса/кропа,
+  не FreeBSD;
+- живое событие `license_plate` в этот прогон не появилось: машин в кадре
+  не было (в архиве только `person`).
+
+Взаимодействие с демоном: `frigate_faced` (schema B) и нативный LPR можно
+держать одновременно, но они делают разную запись: демон пишет
+`recognized_license_plate` в событие `car` на детект-камере, а нативный
+dedicated-LPR создаёт отдельные события `license_plate` на `type: lpr`
+камере. Если дублирование OCR не нужно — отключить LPR-пайплайн у демона
+или `lpr.enabled` у соответствующей камеры.
+
 ## Face/LPR демон (schema B)
 
 Внешний сервис `frigate_faced` (один демон, две pipeline: `face` и `lpr`)
