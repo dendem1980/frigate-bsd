@@ -1,0 +1,12 @@
+faster-whisper compatibility layer for FreeBSD, backed by the whisper.cpp
+CLI (whisper-cli, ggml backend) instead of ctranslate2 (unavailable on
+FreeBSD) or PyTorch.
+
+Provides the subset of the faster-whisper API used by Frigate 0.18
+(WhisperModel, BatchedInferencePipeline, download_model, decode_audio,
+format_timestamp) and shells out to whisper-cli with JSON output.
+
+Models are ggml .bin files cached under Frigate's MODEL_CACHE_DIR/whisper;
+quantized variants (e.g. q5_1) are detected automatically.
+
+Requires the audio/whisper.cpp package for the whisper-cli binary.

@@ -6,6 +6,19 @@ auth:
 
 audio_transcription:
   enabled: false
+  # Для включения Whisper-транскрипции (backend whisper.cpp, без torch):
+  # 1. pkg install whisper.cpp py312-faster-whisper-wcpp (адаптер из
+  #    deploy/ports/audio/py-faster-whisper-wcpp)
+  # 2. модели ggml в /config/model_cache/whisper/: ggml-tiny.bin (нужен
+  #    common runner'у) и ggml-small.bin или ggml-small-q5_1.bin
+  #    (whisper.cpp-download-ggml-model.sh tiny / small, либо
+  #    whisper-quantize ggml-small.bin ggml-small-q5_1.bin q5_1)
+  # 3. model_size: large включает whisper-ветку (small/medium = sherpa-onnx,
+  #    только английский); language: ru для русской речи
+  #enabled: true
+  #model_size: large
+  #language: ru
+  #live_enabled: false
 
 # Нативное распознавание номеров (штатный ALPR Frigate, без демона).
 # Модели PaddleOCR/YOLOv9 уже в порту frigate-models (model_cache).

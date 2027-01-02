@@ -1,0 +1,5 @@
+%%PYTHON_SITELIBDIR%%/faster_whisper/__init__.py
+%%PYTHON_SITELIBDIR%%/faster_whisper/audio.py
+%%PYTHON_SITELIBDIR%%/faster_whisper/transcribe.py
+%%PYTHON_SITELIBDIR%%/faster_whisper/utils.py
+%%PYTHON_SITELIBDIR%%/faster_whisper/version.py

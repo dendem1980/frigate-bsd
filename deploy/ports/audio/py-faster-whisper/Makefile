@@ -12,6 +12,10 @@ WWW=		https://github.com/dendem1980/faster-whisper-freebsd
 
 LICENSE=	MIT
 
+# The adapter runs inference through openai-whisper (PyTorch).
+RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}openai-whisper>0:misc/py-openai-whisper \
+		${PYTHON_PKGNAMEPREFIX}pytorch>0:misc/py-pytorch
+
 USES=		python
 NO_BUILD=	yes
 NO_ARCH=	yes
