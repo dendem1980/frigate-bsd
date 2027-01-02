@@ -503,12 +503,20 @@ semantic_search:
   enabled: true
   model: jinav2
   model_size: small   # small = quantized CPU; large = fp16, ~1.7 ГБ
-  # reindex: true     # одноразовая индексация истории
+  # reindex: true     # ВКЛЮЧАТЬ ТОЛЬКО ОДИН РАЗ, затем закомментировать!
 ```
 
+**Важно про `reindex: true`**: при каждом старте frigate выполняет полную
+перестройку индекса эмбеддингов (на CPU ~1 час на 1000 событий). Реиндекс
+выполняется СИНХРОННО в `EmbeddingMaintainer.__init__` до создания
+ZMQ-ответчика (`EmbeddingsResponder`), поэтому во время реиндекса semantic
+search недоступен (API возвращает `[]`). После первичной индексации истории
+закомментируйте `reindex` и перезапустите frigate.
+
 Проверка: `curl -H "remote-user: admin" -H "remote-role: admin"
-"http://127.0.0.1:5001/events/search?query=person&search_type=semantic&limit=5"`
-(пустой `[]` до индексации; ошибки «Semantic search is not enabled» нет).
+"http://127.0.0.1:5001/events/search?query=person&search_type=thumbnail&limit=5"`
+(`search_type` принимает `thumbnail` / `description` / `thumbnail,description`;
+`[]` возвращается и когда индекс ещё строится, и когда совпадений нет).
 
 ## Важно
 

@@ -18,7 +18,12 @@ frigate_precmd() {
     export NCNN_FORCE_CPU=1
     export OMP_NUM_THREADS=1
     export KMP_AFFINITY=disabled
-    export OMP_PROC_BIND=false
+    # Do not export OMP_PROC_BIND: with KMP_AFFINITY set, Intel OMP prints
+    # "Warning #182" on every process start (log spam).
+    # Prefer the FFMPEG OpenCV videoio backend over GStreamer: the GStreamer
+    # backend lacks plugins here and prints a warning burst for every recorded
+    # segment probed by the recording manager (~11 KB/min of log spam).
+    export OPENCV_VIDEOIO_PRIORITY_GSTREAMER=0
 }
 
 load_rc_config $name

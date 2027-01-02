@@ -37,7 +37,10 @@ semantic_search:
   enabled: true
   model: jinav2
   model_size: small
-  # reindex: true   # one-shot reindex of history after first enable
+  # reindex: true   # ONE-SHOT: enable only for the first start to build the
+                    # index of history, then comment out. It runs on EVERY
+                    # start (synchronously, ~1h per 1000 events on CPU) and
+                    # semantic search is unavailable while it runs.
 
 # Cameras are usually restreamed through go2rtc (127.0.0.1:8554).
 # See deploy/scripts/jail_build_go2rtc2.sh and the go2rtc config sample.
