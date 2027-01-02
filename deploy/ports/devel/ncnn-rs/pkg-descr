@@ -1,0 +1,8 @@
+ncnn-rs is a Rust reimplementation of the frigate-vulkan ncnn detector:
+a PyO3 bridge (frigate_ncnn_py) exposing a Frigate detector plugin of
+type "ncnn-rs" backed by the system ncnn library (misc/ncnn).
+
+Unlike the python ncnn wheel it replaces, it links the shared libncnn.so
+directly (Vulkan is dlopen'ed by ncnn at runtime) and has no pip
+dependencies. Models are ncnn .param/.bin pairs, e.g.
+${PREFIX}/share/frigate/models/yolov9t-640.ncnn.param.

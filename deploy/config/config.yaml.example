@@ -101,7 +101,9 @@ audio_transcription:
 
 detectors:
   ncnn:
-    type: ncnn
+    type: ncnn-rs
+    num_threads: 1
+    # device: 0  # индекс Vulkan-устройства; по умолчанию — GPU с наибольшим r-score
 
 model:
   path: /usr/local/share/frigate/models/yolov9t-640.ncnn.param

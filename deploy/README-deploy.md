@@ -59,7 +59,8 @@ UI: `http://192.168.0.40:8971`.
 | norfair, ws4py, titlecase, filterpy, rich, zeep, pywebpush, py-vapid, http-ece | pip (точные версии, чистый Python) |
 | onvif-zeep-async | локальный порт `deploy/ports/net/py-onvif-zeep-async` (fallback из `jail_deps_install.sh`) |
 | transformers | локальный порт `deploy/ports/misc/py-transformers` (отдельный репозиторий: https://github.com/dendem1980/transformers-freebsd) |
-| faster-whisper | локальный порт `deploy/ports/audio/py-faster-whisper` (compat-слой на openai-whisper; отдельный репозиторий: https://github.com/dendem1980/faster-whisper-freebsd) |
+| faster-whisper | локальный порт `deploy/ports/audio/py-faster-whisper` (compat-слой на openai-whisper/torch; отдельный репозиторий: https://github.com/dendem1980/faster-whisper-freebsd) |
+| faster-whisper (без torch) | локальный порт `deploy/ports/audio/py-faster-whisper-wcpp` (compat-слой на `whisper-cli` из `audio/whisper.cpp`; см. раздел «Whisper-транскрипция» и `README-whisper-backends.md`) |
 | ncnn | системный пакет/сборка из `frigate-vulkan` (без wheel в venv); прод-детектор: `ncnn-rs` (нативный Rust-порт, https://github.com/dendem1980/ncnn-rs , разворачивается из `/root/ncnn-rust`, модуль `frigate_ncnn_py`, type `ncnn-rs` в config.yaml) |
 | sherpa_onnx | системный порт/pkg `py312-sherpa-onnx` (без stub) |
 | onnxruntime, librosa, soundfile, starlette-context, regex, filelock, matplotlib, pygments, markdown-it-py, httpx, attrs, isodate, lxml, platformdirs, requests-toolbelt, requests-file, packaging, tqdm, huggingface-hub, tokenizers, safetensors, accelerate | pkg |
@@ -100,7 +101,98 @@ UI: `http://192.168.0.40:8971`.
   по абсолютному пути `/cpu_audio_model.onnx`; launcher `bin/frigate`
   симлинкует её из `/usr/local/share/frigate-models/`).
 
-Whisper/sherpa-onnx (~950 МБ) сознательно исключены.
+sherpa-onnx (~950 МБ) сознательно исключён. Whisper-транскрипция — отдельным
+лёгким путём через `whisper.cpp` (см. ниже), без torch и без sherpa-onnx.
+
+## Детектор `ncnn-rs` (нативный Rust-бэкенд, без python ncnn)
+
+Порт `deploy/ports/devel/ncnn-rs` — мост PyO3 (`frigate_ncnn_py.abi3.so`)
+к системной shared-библиотеке `misc/ncnn`. Заменяет segfault-prone python
+ncnn wheel из frigate-vulkan: ноль pip, ноль статического стека glslang.
+
+- Источник: `dendem1980/ncnn-rs`, ветка `system-ncnn`, пин
+  `9f0ca28f2cc358676acd1ff809073e4df6dec03d` (build.rs линкует
+  `libncnn.so` вместо приватной статической сборки);
+- Зависимости: `misc/ncnn` (в pkg-репозитории latest есть бинарный пакет
+  `ncnn-20261020_3`; Vulkan грузится ncnn через dlopen в рантайме,
+  `libglslang`/`libSPIRV` — его собственные NEEDED);
+- Сборка: `cd deploy/ports/devel/ncnn-rs && make package`
+  (крейты вендорятся из `Makefile.crates`, distinfo зафиксирован);
+- В кластер frigate-порта включается OPTION `NCNN_RS`
+  (RUN_DEPENDS `devel/ncnn-rs`);
+- Модель — пара `*.param`/`*.bin` (например
+  `yolov9t-640.ncnn.param` из `frigate-models`):
+
+```yaml
+detectors:
+  ncnn:
+    type: ncnn-rs
+    num_threads: 1
+    # device: 0  # индекс Vulkan-устройства; по умолчанию — GPU с наибольшим r-score
+
+model:
+  path: /usr/local/share/frigate/models/yolov9t-640.ncnn.param
+  model_type: yolo-generic
+  width: 640
+  height: 640
+  input_tensor: nchw
+  input_dtype: float
+  input_pixel_format: rgb
+  labelmap_path: /usr/local/share/frigate/models/labelmap.txt
+```
+
+Проверено на 192.168.0.9 (2027-01-02): shim обнаружил `AMD Radeon Graphics
+(RADV VEGA20)` (r-score=72) + llvmpipe; инференс yolov9t-640 вернул
+`(20, 6) float32` дважды подряд; `.so` — 462 КБ после strip, NEEDED
+`libncnn.so.1`. Известный нюанс: процесс завершается с RC=139 (teardown
+Vulkan в ncnn, задокументирован в `scripts/install_so.sh` репозитория) —
+на работу детектора не влияет.
+
+## Whisper-транскрипция (audio_transcription)
+
+Frigate 0.18.3 транскрибирует записи через `faster_whisper.WhisperModel`.
+Настоящий faster-whisper требует ctranslate2 (нет в ports на FreeBSD),
+поэтому пакет `faster_whisper` подменяется compat-адаптером. Два варианта:
+
+| | `py312-faster-whisper` | `py312-faster-whisper-wcpp` |
+|---|---|---|
+| Backend | openai-whisper (PyTorch) | whisper-cli (ggml, C++) |
+| Зависимости | pytorch, numba, llvmlite, tiktoken, tqdm | только `audio/whisper.cpp` |
+| RAM (small) | ~0.5 ГБ fp32 | ~2x меньше (q5_1) |
+| Модель | .pt чекпойнт (466 МБ) | ggml .bin (488 МБ / q5_1 190 МБ) |
+| Русский | да | да (multilingual-модель) |
+
+Рекомендуемый вариант — wcpp (ветка `whisper-cpp` комплекта).
+Обоснование выбора backend: `README-whisper-backends.md`.
+
+Установка (jail/система с pkg-репозиториями FreeBSD):
+
+```sh
+pkg install -y whisper.cpp                      # whisper-cli + ggml (официальный репо)
+# адаптер: собрать порт deploy/ports/audio/py-faster-whisper-wcpp
+pkg add py312-faster-whisper-wcpp-1.1.1.pkg
+# модели в MODEL_CACHE_DIR/whisper (Frigate скачает сам при local_files_only=false,
+# но предзагрузка надёжнее):
+whisper.cpp-download-ggml-model.sh tiny         # -> ggml-tiny.bin (нужен common runner'у)
+whisper.cpp-download-ggml-model.sh small        # -> ggml-small.bin (постпроцессор записей)
+# или квантованная модель (190 МБ вместо 488 МБ, качество то же):
+whisper-quantize ggml-small.bin ggml-small-q5_1.bin q5_1
+```
+
+Конфиг (важно: `model_size: large` включает whisper-ветку; `small`/`medium`
+переключают Frigate на sherpa-onnx — только английский):
+
+```yaml
+audio_transcription:
+  enabled: true
+  model_size: large
+  language: ru
+  live_enabled: false   # realtime-транскрипция не поддерживается wcpp-адаптером
+```
+
+Модели кэшируются в `/config/model_cache/whisper/` (`ggml-tiny.bin`,
+`ggml-small*.bin`); адаптер сам скачивает их с HF
+(`ggerganov/whisper.cpp`) при первом запуске, если их нет.
 
 Установка на новой системе:
 

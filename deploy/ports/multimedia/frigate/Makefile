@@ -86,12 +86,17 @@ RUN_DEPENDS=	ffmpeg:multimedia/ffmpeg \
 		${PYTHON_PKGNAMEPREFIX}py-vapid:security/py-vapid@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}pywebpush:www/py-webpush@${PY_FLAVOR}
 
-OPTIONS_DEFINE=	GO2RTC
+OPTIONS_DEFINE=	GO2RTC NCNN_RS
 GO2RTC_DESC=	Install go2rtc stream restreamer (strongly recommended)
 # go2rtc is in the ports tree (multimedia/go2rtc) but NOT in the quarterly
 # pkg repository; latest-repo users get it as a package, quarterly users
 # must build it from ports.
 GO2RTC_RUN_DEPENDS=	go2rtc:multimedia/go2rtc
+NCNN_RS_DESC=	ncnn-rs Rust detector backend (system ncnn via misc/ncnn)
+# Plugin type "ncnn-rs" (frigate/detectors/plugins/ncnn_rs.py); replaces the
+# segfault-prone python ncnn wheel with a Rust bridge over the shared
+# system libncnn.so. Model: *.param/*.bin pair (e.g. frigate-models).
+NCNN_RS_RUN_DEPENDS=	ncnn-rs:devel/ncnn-rs
 
 USES=		python
 USE_GITHUB=	yes
