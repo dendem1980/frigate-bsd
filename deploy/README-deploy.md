@@ -464,6 +464,52 @@ pipeline `face` (или не запускать `frigate_faced`), чтобы н�
 README с описанием пайплайнов и API-эндпоинтов). Модели — из порта
 `frigate-models` (см. выше).
 
+## Semantic search (0.18, jinav2)
+
+Семантический поиск (`/events/search?search_type=semantic`) требует трёх
+компонентов, все — из pkg/ports, без pip:
+
+1. **sqlite-vec** (векторный индекс в SQLite):
+   - `pkg install databases/sqlite-ext-vec` → `/usr/local/libexec/sqlite-ext/vec0.so`;
+   - frigate ищет расширение по пути `/usr/local/lib/vec0.so`:
+     `ln -s /usr/local/libexec/sqlite-ext/vec0.so /usr/local/lib/vec0.so`.
+2. **python sqlite3 с `enable_load_extension`**: штатный пакет
+   `databases/py-sqlite3` собирает `_sqlite3` без него (CPython 3.12 прячет
+   API за макросом `PY_SQLITE_ENABLE_LOAD_EXTENSION`, который FreeBSD-port
+   не определяет). Патч: заменить `files/setup.py` порта на
+   `deploy/patches/py-sqlite3-setup.py` (добавляет
+   `macros.append(('PY_SQLITE_ENABLE_LOAD_EXTENSION', '1'))` в ветку
+   успешной ctypes-проверки `sqlite3_load_extension`) +
+   `make package && pkg add -f`. Без этого frigate логирует
+   «sqlite3 does not support load_extension; disabling sqlite-vec» и
+   semantic search не работает.
+3. **Токенизатор**: `pkg install misc/py312-transformers` (5.27.0) —
+   нужен только `AutoTokenizer` (jinav2 препроцессит кадры вручную).
+   В venv не должно быть stub-заглушки `transformers.py`/`transformers/`
+   (затеняет настоящий пакет). Лёгкая альтернатива — патч
+   `jina_v2_embedding.py` на `tokenizers.Tokenizer.from_file()`
+   (py312-tokenizers, без torch-цепочки).
+
+Модели (jinav2; jinav1 НЕ работает с transformers 5.x — `AutoFeatureExtractor`
+стал аудио-only, а нативной модели `jina_clip` нет):
+`sh deploy/scripts/download_semantic_models.sh /config`
+(jina-clip-v2 `model_quantized.onnx` 874 МБ + tokenizer →
+`/config/model_cache/jinaai/jina-clip-v2/`).
+
+Конфиг:
+
+```yaml
+semantic_search:
+  enabled: true
+  model: jinav2
+  model_size: small   # small = quantized CPU; large = fp16, ~1.7 ГБ
+  # reindex: true     # одноразовая индексация истории
+```
+
+Проверка: `curl -H "remote-user: admin" -H "remote-role: admin"
+"http://127.0.0.1:5001/events/search?query=person&search_type=semantic&limit=5"`
+(пустой `[]` до индексации; ошибки «Semantic search is not enabled» нет).
+
 ## Важно
 
 - `service frigate stop` может зависнуть на SIGTERM — `kill -9 $(cat /var/run/frigate.pid)`.

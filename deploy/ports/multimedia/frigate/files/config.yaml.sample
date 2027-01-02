@@ -28,6 +28,17 @@ model:
   input_pixel_format: rgb
   labelmap_path: /usr/local/share/frigate-models/labelmap.txt
 
+# Semantic search (0.18): requires sqlite-ext-vec + py-sqlite3 with
+# enable_load_extension patch + tokenizer deps. See README-deploy.md
+# section "Semantic search" and deploy/scripts/download_semantic_models.sh.
+# jinav1 requires the kit patch for jina_v1_embedding.py (transformers 5.x
+# dropped AutoFeatureExtractor); jinav2 needs no core patch.
+semantic_search:
+  enabled: true
+  model: jinav2
+  model_size: small
+  # reindex: true   # one-shot reindex of history after first enable
+
 # Cameras are usually restreamed through go2rtc (127.0.0.1:8554).
 # See deploy/scripts/jail_build_go2rtc2.sh and the go2rtc config sample.
 cameras:
